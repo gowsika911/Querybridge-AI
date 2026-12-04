@@ -1,6 +1,7 @@
 
 import { useState } from 'react'
 import './LoginPage.css'
+import api from '../services/api'
 
 function LoginPage() {
   const [isLogin, setIsLogin] = useState(true)
@@ -10,14 +11,38 @@ function LoginPage() {
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault()
 
-    alert(
-      isLogin
-        ? 'Login UI working! Backend integration pending.'
-        : 'Registration UI working! Backend integration pending.'
-    )
+    try {
+      const payload = isLogin
+        ? { email, password }
+        : { email, password, company_id: 'default', role: 'admin' }
+
+      const response = await api.post(
+        isLogin ? '/api/auth/login' : '/api/auth/register',
+        payload
+      )
+
+      const { access_token, user } = response.data
+
+      if (access_token) {
+        sessionStorage.setItem('access_token', access_token)
+      }
+
+      if (user) {
+        sessionStorage.setItem('user', JSON.stringify(user))
+      }
+
+      alert(isLogin ? 'Login successful!' : 'Account created successfully!')
+    } catch (error) {
+      const detail = error.response?.data?.detail
+      const message = Array.isArray(detail)
+        ? detail.map((item) => item.msg).join(', ')
+        : detail || error.message || 'Request failed'
+
+      alert(message)
+    }
   }
 
   return (
