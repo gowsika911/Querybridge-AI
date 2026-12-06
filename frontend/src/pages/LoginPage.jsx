@@ -1,10 +1,11 @@
-
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import './LoginPage.css'
 import api from '../services/api'
 
 function LoginPage() {
   const [isLogin, setIsLogin] = useState(true)
+  const navigate = useNavigate()
   const [showPassword, setShowPassword] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -35,6 +36,7 @@ function LoginPage() {
       }
 
       alert(isLogin ? 'Login successful!' : 'Account created successfully!')
+      navigate('/setup')
     } catch (error) {
       const detail = error.response?.data?.detail
       const message = Array.isArray(detail)
