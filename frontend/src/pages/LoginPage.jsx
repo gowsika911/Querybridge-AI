@@ -88,11 +88,11 @@ function LoginPage() {
           preserveAspectRatio="xMidYMid slice"
         >
           <defs>
-            <linearGradient id="qbLowRibbon" x1="0%" y1="75%" x2="100%" y2="40%">
+            <linearGradient id="qbLowRibbon" x1="0%" y1="82%" x2="100%" y2="25%">
               <stop offset="0%" stopColor="#4C1D95" stopOpacity="0.16" />
               <stop offset="26%" stopColor="#4C1D95" stopOpacity="0.34" />
               <stop offset="48%" stopColor="rgb(98, 51, 214)" stopOpacity="0.46" />
-              <stop offset="74%" stopColor="#3B0764" stopOpacity="0.28" />
+              <stop offset="74%" stopColor="#3B0764" stopOpacity="0.3" />
               <stop offset="100%" stopColor="#5B21B6" stopOpacity="0.06" />
             </linearGradient>
             <radialGradient id="qbSprinkleFade" cx="68%" cy="52%" r="52%">
@@ -123,13 +123,13 @@ function LoginPage() {
           <g>
             {WAVE_INDICES.map((i) => {
               const t = (i / (WAVE_COUNT - 1)) * 2 - 1
-              const y0 = 745 + t * 115
-              const c1y = 520 + t * 125
-              const c2y = 765 + t * 48
-              const py = 745 - t * 4
-              const c3y = 725 - t * 56
-              const c4y = 535 - t * 110
-              const ey = 575 - t * 150
+              const y0 = 710 + t * 115
+              const c1y = 485 + t * 120
+              const c2y = 695 + t * 48
+              const py = 635 - t * 4
+              const c3y = 575 - t * 56
+              const c4y = 335 - t * 115
+              const ey = 310 - t * 150
               const edgeBoost = 0.45 + 0.55 * Math.abs(t)
 
               return (
