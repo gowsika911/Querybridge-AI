@@ -152,9 +152,6 @@ export default function LandingPage() {
                     Install App
                   </button>
                 </div>
-                <p className="qb-hero-footnote">
-                  Zero credential disk storage · Multi-tenant isolation · Desktop &amp; mobile ready
-                </p>
               </div>
             </div>
           </section>

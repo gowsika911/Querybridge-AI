@@ -328,12 +328,6 @@
   flex-wrap: wrap;
 }
 
-.qb-hero-footnote {
-  margin: 20px 0 0;
-  font-size: 12px;
-  color: var(--qb-ink-3);
-}
-
 /* Antigravity Editorial Sub-Pages */
 .qb-editorial-wrap {
   width: 100%;
