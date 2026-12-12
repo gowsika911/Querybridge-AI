@@ -63,27 +63,37 @@ export default function WorkspaceShell({ children }) {
   }
 
   const avatarLetter = (userEmail || 'G').charAt(0).toUpperCase()
+  const providerLabel =
+    provider === 'openai'
+      ? 'Groq / OpenAI'
+      : provider === 'ollama'
+        ? 'Ollama Local'
+        : 'Gemini 2.5'
 
   return (
     <div className="ws-app">
+      {mobileOpen && (
+        <div
+          className="ws-mobile-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
       <aside
         className={`ws-sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
         aria-label="Workspace Navigation"
       >
         <div className="ws-sb-top">
-          <div className="ws-sb-brand" onClick={() => navigate('/')} style={{ cursor: 'pointer' }}>
-            <img src="/assets/logo.svg" alt="QueryBridge" />
-            {!collapsed && (
-              <div>
-                <span>QueryBridge</span>
-                <span className="ws-sb-sub">Purple Studio</span>
-              </div>
-            )}
-          </div>
+          <button type="button" className="ws-sb-brand" onClick={() => navigate('/')}>
+            <img src="/assets/logo.svg" alt="QueryBridge AI" />
+            {!collapsed && <span>QueryBridge</span>}
+          </button>
           <button
             type="button"
             className="ws-sb-icon-btn"
-            title="Toggle Sidebar"
+            title="Toggle sidebar"
+            aria-label="Toggle sidebar"
             onClick={() => setCollapsed((v) => !v)}
           >
             <PanelLeftClose size={16} />
@@ -94,10 +104,46 @@ export default function WorkspaceShell({ children }) {
           <span className="ws-sb-new-plus">
             <Plus size={14} />
           </span>
-          {!collapsed && <span>New Chat</span>}
+          {!collapsed && <span>New chat</span>}
         </button>
 
-        {!collapsed && <div className="ws-sb-sec">Recent Threads</div>}
+        <div className="ws-sb-nav-group">
+          <button
+            type="button"
+            className={`ws-sb-item ${location.pathname === '/setup' ? 'active' : ''}`}
+            onClick={() => {
+              setMobileOpen(false)
+              navigate('/setup')
+            }}
+          >
+            <Database size={15} />
+            {!collapsed && <span>Databases</span>}
+          </button>
+          <button
+            type="button"
+            className={`ws-sb-item ${location.pathname === '/files' ? 'active' : ''}`}
+            onClick={() => {
+              setMobileOpen(false)
+              navigate('/files')
+            }}
+          >
+            <FolderOpen size={15} />
+            {!collapsed && <span>Files &amp; Folders</span>}
+          </button>
+          <button
+            type="button"
+            className={`ws-sb-item ${location.pathname === '/events' ? 'active' : ''}`}
+            onClick={() => {
+              setMobileOpen(false)
+              navigate('/events')
+            }}
+          >
+            <Shield size={15} />
+            {!collapsed && <span>Security Logs</span>}
+          </button>
+        </div>
+
+        {!collapsed && <div className="ws-sb-sec">Recents</div>}
         <div className="ws-sb-list">
           {threads.map((thr) => {
             const IconComp = THREAD_ICONS[thr.id] || MessageSquare
@@ -108,63 +154,50 @@ export default function WorkspaceShell({ children }) {
                 type="button"
                 className={`ws-sb-thread ${isActive ? 'active' : ''}`}
                 onClick={() => handleOpenThread(thr.id)}
+                title={thr.title}
               >
-                <IconComp size={15} className="ws-sb-thread-ico" />
-                {!collapsed && (
-                  <span className="ws-sb-thread-meta">
-                    <span className="ws-sb-thread-title">{thr.title}</span>
-                    <span className="ws-sb-thread-sub">{thr.subtitle}</span>
-                  </span>
-                )}
+                <IconComp size={14} className="ws-sb-thread-ico" />
+                {!collapsed && <span className="ws-sb-thread-title">{thr.title}</span>}
               </button>
             )
           })}
         </div>
 
-        {!collapsed && <div className="ws-sb-sec">Workspace</div>}
-        <button
-          type="button"
-          className={`ws-sb-item ${location.pathname === '/setup' ? 'active' : ''}`}
-          onClick={() => {
-            setMobileOpen(false)
-            navigate('/setup')
-          }}
-        >
-          <Database size={15} />
-          {!collapsed && <span>Connect Databases</span>}
-        </button>
-        <button
-          type="button"
-          className={`ws-sb-item ${location.pathname === '/files' ? 'active' : ''}`}
-          onClick={() => {
-            setMobileOpen(false)
-            navigate('/files')
-          }}
-        >
-          <FolderOpen size={15} />
-          {!collapsed && <span>Output Folders</span>}
-        </button>
-        <button
-          type="button"
-          className={`ws-sb-item ${location.pathname === '/events' ? 'active' : ''}`}
-          onClick={() => {
-            setMobileOpen(false)
-            navigate('/events')
-          }}
-        >
-          <Shield size={15} />
-          {!collapsed && <span>Event &amp; Security</span>}
-        </button>
-
         <div className="ws-sb-foot">
-          <button
-            type="button"
-            className="ws-sb-item ws-sb-disconnect"
-            onClick={handleDisconnect}
-          >
-            <LogOut size={15} />
-            {!collapsed && <span>Disconnect DB</span>}
-          </button>
+          <div className="ws-sb-account">
+            <span className="ws-avatar-ring">{avatarLetter}</span>
+            {!collapsed && (
+              <div className="ws-sb-account-meta">
+                <span className="ws-sb-account-email">{userEmail}</span>
+                <span className={`ws-sb-account-state ${connected ? 'ok' : ''}`}>
+                  {connected ? 'Database connected' : 'Setup required'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="ws-sb-foot-actions">
+            {connected && (
+              <button
+                type="button"
+                className="ws-sb-mini-action"
+                onClick={handleDisconnect}
+                title="Disconnect DB"
+              >
+                <Lock size={13} />
+                {!collapsed && <span>Disconnect</span>}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ws-sb-mini-action"
+              onClick={handleSignOut}
+              title="Sign Out"
+            >
+              <LogOut size={13} />
+              {!collapsed && <span>Sign Out</span>}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -185,26 +218,12 @@ export default function WorkspaceShell({ children }) {
               onClick={() => navigate('/setup')}
             >
               <span className="ws-status-dot" />
-              <span>{connected ? 'Connected · Zone 2 + 3' : 'Disconnected · Setup DB'}</span>
+              <span>{connected ? 'Read-Only Connected' : 'Connect Database'}</span>
             </button>
-            <span className="ws-model-chip">
-              {provider === 'openai'
-                ? 'Groq / OpenAI'
-                : provider === 'ollama'
-                  ? 'Ollama Local'
-                  : 'Gemini 2.5'}{' '}
-              · Read-Only Guard
-            </span>
           </div>
 
           <div className="ws-bar-right">
-            <div className="ws-user-chip">
-              <span className="ws-avatar-ring">{avatarLetter}</span>
-              <span>{userEmail}</span>
-            </div>
-            <button type="button" className="ws-signout-btn" onClick={handleSignOut}>
-              Sign Out
-            </button>
+            <span className="ws-model-chip">{providerLabel} · Guarded</span>
           </div>
         </header>
 

@@ -1,231 +1,326 @@
+/* WorkspaceShell — Claude-Inspired Light Lavender Sidebar & Airy Studio Frame */
+
 .ws-app {
   display: flex;
   width: 100%;
   height: 100dvh;
   overflow: hidden;
-  background: var(--qb-bg-soft);
+  background: #fcfbff;
+  color: var(--qb-ink);
+}
+
+.ws-mobile-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(19, 10, 41, 0.35);
+  z-index: 35;
 }
 
 .ws-sidebar {
-  width: 262px;
+  width: 258px;
   flex-shrink: 0;
-  background: linear-gradient(180deg, var(--qb-purple-deep) 0%, #240c4c 60%, var(--qb-purple-ink) 100%);
-  color: #ffffff;
+  background: #f6f3fc;
+  border-right: 1px solid #eae4f5;
+  color: var(--qb-ink);
   display: flex;
   flex-direction: column;
-  padding: 16px 12px;
-  gap: 8px;
+  padding: 12px 10px;
+  gap: 6px;
   transition: width 0.2s ease, transform 0.2s ease;
   z-index: 40;
 }
 
 .ws-sidebar.collapsed {
-  width: 72px;
+  width: 62px;
+  padding: 12px 8px;
 }
 
 .ws-sb-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 4px 10px;
+  gap: 6px;
+  padding: 2px 4px 8px;
 }
 
 .ws-sb-brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-weight: 800;
-  font-size: 15px;
-  color: #ffffff;
+  gap: 9px;
+  border: none;
+  background: transparent;
+  padding: 4px;
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: -0.02em;
+  color: var(--qb-ink);
+  cursor: pointer;
 }
 
 .ws-sb-brand img {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-}
-
-.ws-sb-sub {
-  display: block;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--qb-purple-soft);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  object-fit: contain;
 }
 
 .ws-sb-icon-btn {
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #ddd6fe;
+  border: none;
+  background: transparent;
+  color: var(--qb-ink-2);
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
+.ws-sb-icon-btn:hover {
+  background: #ebe4f8;
+  color: var(--qb-purple);
+}
+
+/* Signature Claude "New chat" row with Purple Circle + Icon */
 .ws-sb-new {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--qb-radius-md);
-  border: 1px solid rgba(196, 181, 253, 0.35);
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ws-sb-new:hover {
-  background: rgba(124, 58, 237, 0.45);
-}
-
-.ws-sb-new-plus {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--qb-purple-2);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.ws-sb-sec {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--qb-purple-soft);
-  padding: 10px 8px 2px;
-}
-
-.ws-sb-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  flex: 1;
-}
-
-.ws-sb-thread {
-  display: flex;
-  align-items: flex-start;
   gap: 10px;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
-  color: #ede9fe;
-  text-align: left;
+  color: var(--qb-ink);
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease;
 }
 
-.ws-sb-thread:hover {
-  background: rgba(255, 255, 255, 0.08);
+.ws-sb-new:hover {
+  background: #ece5fa;
 }
 
-.ws-sb-thread.active {
-  background: rgba(109, 40, 217, 0.55);
-  border-color: rgba(196, 181, 253, 0.45);
-}
-
-.ws-sb-thread-ico {
+.ws-sb-new-plus {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--qb-purple-3);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--qb-purple-soft);
+  box-shadow: 0 2px 8px rgba(91, 33, 182, 0.25);
 }
 
-.ws-sb-thread-meta {
+.ws-sb-nav-group {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-}
-
-.ws-sb-thread-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ws-sb-thread-sub {
-  font-size: 11px;
-  color: #c4b5fd;
+  gap: 2px;
+  padding-bottom: 6px;
 }
 
 .ws-sb-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
   border: none;
   background: transparent;
-  color: #ede9fe;
+  color: var(--qb-ink-2);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   text-align: left;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .ws-sb-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: #ece6fa;
+  color: var(--qb-ink);
 }
 
 .ws-sb-item.active {
-  background: var(--qb-purple-2);
-  color: #ffffff;
+  background: #e8dffb;
+  color: var(--qb-purple-dark);
+  font-weight: 600;
+}
+
+.ws-sb-sec {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--qb-ink-3);
+  padding: 10px 10px 4px;
+}
+
+.ws-sb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.ws-sb-thread {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--qb-ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ws-sb-thread:hover {
+  background: #ece6fa;
+  color: var(--qb-ink);
+}
+
+.ws-sb-thread.active {
+  background: #e8dffb;
+  color: var(--qb-purple-dark);
+  font-weight: 600;
+}
+
+.ws-sb-thread-ico {
+  flex-shrink: 0;
+  color: var(--qb-ink-3);
+}
+
+.ws-sb-thread.active .ws-sb-thread-ico {
+  color: var(--qb-purple);
+}
+
+.ws-sb-thread-title {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ws-sb-foot {
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid #e6dff5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.ws-sb-disconnect {
-  width: 100%;
-  color: var(--qb-rose-border);
-  background: rgba(255, 255, 255, 0.05);
+.ws-sb-account {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 6px;
 }
 
+.ws-avatar-ring {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--qb-purple);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ws-sb-account-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ws-sb-account-email {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--qb-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-sb-account-state {
+  font-size: 11px;
+  color: var(--qb-amber);
+}
+
+.ws-sb-account-state.ok {
+  color: var(--qb-emerald);
+}
+
+.ws-sb-foot-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.ws-sb-mini-action {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #e4dcf5;
+  background: #ffffff;
+  color: var(--qb-ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ws-sb-mini-action:hover {
+  border-color: var(--qb-purple-light);
+  color: var(--qb-purple);
+}
+
+/* Main Content Frame */
 .ws-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  background: #fcfbff;
 }
 
 .ws-bar {
-  height: 58px;
+  height: 48px;
   flex-shrink: 0;
-  padding: 0 24px;
-  background: #ffffff;
-  border-bottom: 1px solid var(--qb-border-subtle);
+  padding: 0 20px;
+  background: #fcfbff;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .ws-bar-left,
 .ws-bar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ws-mobile-btn {
   display: none;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   border: 1px solid var(--qb-border-subtle);
   background: #ffffff;
+  color: var(--qb-ink);
   place-items: center;
   cursor: pointer;
 }
@@ -233,13 +328,13 @@
 .ws-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
+  gap: 6px;
+  padding: 4px 11px;
   border-radius: var(--qb-radius-pill);
   background: var(--qb-amber-soft);
   border: 1px solid var(--qb-amber-border);
   color: #92400e;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -251,61 +346,20 @@
 }
 
 .ws-status-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
 }
 
 .ws-model-chip {
-  padding: 6px 12px;
-  border-radius: var(--qb-radius-pill);
-  background: var(--qb-purple-tint);
-  border: 1px solid var(--qb-border-strong);
-  color: var(--qb-purple);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.ws-user-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px 4px 5px;
+  padding: 4px 11px;
   border-radius: var(--qb-radius-pill);
   background: var(--qb-surface-muted);
   border: 1px solid var(--qb-border-subtle);
-  font-size: 12.5px;
+  color: var(--qb-ink-2);
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--qb-ink);
-}
-
-.ws-avatar-ring {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
-  background: var(--qb-purple);
-  color: #ffffff;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.ws-signout-btn {
-  padding: 7px 14px;
-  border-radius: var(--qb-radius-md);
-  border: 1px solid var(--qb-border-strong);
-  background: #ffffff;
-  color: var(--qb-ink);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ws-signout-btn:hover {
-  border-color: var(--qb-purple);
-  color: var(--qb-purple);
 }
 
 .ws-body {
@@ -316,14 +370,10 @@
   overflow: hidden;
 }
 
-@media (max-width: 900px) {
-  .ws-model-chip,
-  .ws-user-chip {
-    display: none;
-  }
-}
-
 @media (max-width: 760px) {
+  .ws-mobile-backdrop {
+    display: block;
+  }
   .ws-sidebar {
     position: fixed;
     top: 0;

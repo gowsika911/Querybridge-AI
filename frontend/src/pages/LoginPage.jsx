@@ -1,17 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Database,
-  Eye,
-  EyeOff,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Zap,
-} from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import api from '../services/api'
 import './LoginPage.css'
 
@@ -49,7 +38,10 @@ function LoginPage() {
     } catch (error) {
       // Allow previewing the UI smoothly if local FastAPI server is offline
       if (!error.response) {
-        sessionStorage.setItem('user', JSON.stringify({ email: email || 'gowsika@company.com', company_id: 'default' }))
+        sessionStorage.setItem(
+          'user',
+          JSON.stringify({ email: email || 'gowsika@company.com', company_id: 'default' })
+        )
         navigate('/setup')
         return
       }
@@ -65,130 +57,59 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      <nav className="login-navbar">
+      <div className="login-aura" aria-hidden="true" />
+
+      <header className="login-navbar">
         <Link to="/" className="login-logo">
           <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
-          <span>
-            QueryBridge <b>AI</b>
-          </span>
+          <span>QueryBridge AI</span>
         </Link>
 
         <Link to="/" className="login-back-link">
           <ArrowLeft size={14} />
-          <span>Back to Landing</span>
+          <span>Back</span>
         </Link>
-      </nav>
+      </header>
 
-      <main className="login-main-container">
-        <section className="login-left-section">
-          <span className="login-tag">NEXT GENERATION AI PLATFORM</span>
-
-          <h1>
-            Talk to your Data.
-            <br />
-            Get <span>Intelligent Answers.</span>
-          </h1>
-
-          <p className="login-description">
-            Connect your database, upload documents and ask questions in natural language. Let AI
-            transform the way you understand data.
-          </p>
-
-          <div className="login-preview-card">
-            <div className="login-preview-heading">
-              <span className="login-live-dot" />
-              AI WORKSPACE OVERVIEW
-              <span className="login-live-label">LIVE PREVIEW</span>
-            </div>
-
-            <div className="login-workflow">
-              <div className="login-workflow-item">
-                <div className="login-workflow-icon">
-                  <Database size={20} />
-                </div>
-                <span>Database</span>
-              </div>
-
-              <ArrowRight size={18} className="login-arrow" />
-
-              <div className="login-workflow-item">
-                <div className="login-workflow-icon ai-icon">
-                  <Sparkles size={20} />
-                </div>
-                <span>AI Engine</span>
-              </div>
-
-              <ArrowRight size={18} className="login-arrow" />
-
-              <div className="login-workflow-item">
-                <div className="login-workflow-icon answer-icon">
-                  <Check size={20} />
-                </div>
-                <span>Answers</span>
-              </div>
-            </div>
-
-            <div className="login-query-box">
-              <small>NATURAL LANGUAGE QUERY</small>
-              <p>&ldquo;Show me the total sales for this month&rdquo;</p>
-              <div className="login-success-text">
-                <Check size={13} />
-                <span>AI-powered query processing</span>
-              </div>
-            </div>
+      <main className="login-center-stage">
+        <section className="login-card" aria-label={isLogin ? 'Sign In' : 'Create Account'}>
+          <div className="login-card-top">
+            <img src="/assets/logo.svg" alt="" className="login-card-mark" />
+            <h1>{isLogin ? 'Welcome back' : 'Create your account'}</h1>
+            <p>
+              {isLogin
+                ? 'Sign in to access your private SQL and document workspace.'
+                : 'Start querying databases and uploaded files in plain English.'}
+            </p>
           </div>
 
-          <div className="login-features">
-            <div>
-              <Zap size={13} /> AI Powered
-            </div>
-            <div>
-              <ShieldCheck size={13} /> Secure Access
-            </div>
-            <div>
-              <Search size={13} /> Smart Search
-            </div>
-          </div>
-        </section>
-
-        <section className="login-card">
-          <div className="login-card-icon">
-            <img src="/assets/logo.svg" alt="" width={26} height={26} />
-          </div>
-
-          <span className="login-welcome">{isLogin ? 'WELCOME BACK' : 'GET STARTED'}</span>
-
-          <h2>{isLogin ? 'Sign in to your account' : 'Create your account'}</h2>
-
-          <p className="login-card-description">
-            {isLogin
-              ? 'Continue your intelligent data journey.'
-              : 'Join QueryBridge AI and explore your data.'}
-          </p>
-
-          <div className="login-tabs">
+          <div className="login-tabs" role="tablist">
             <button
+              type="button"
+              role="tab"
+              aria-selected={isLogin}
               className={isLogin ? 'active' : ''}
               onClick={() => setSearchParams({ mode: 'login' })}
-              type="button"
             >
               Sign In
             </button>
-
             <button
+              type="button"
+              role="tab"
+              aria-selected={!isLogin}
               className={!isLogin ? 'active' : ''}
               onClick={() => setSearchParams({ mode: 'register' })}
-              type="button"
             >
               Create Account
             </button>
           </div>
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} className="login-form">
             {!isLogin && (
-              <div className="login-form-group">
-                <label>Full Name</label>
+              <div className="login-field">
+                <label htmlFor="auth-name">Full Name</label>
                 <input
+                  id="auth-name"
                   type="text"
                   placeholder="Enter your full name"
                   value={name}
@@ -198,22 +119,30 @@ function LoginPage() {
               </div>
             )}
 
-            <div className="login-form-group">
-              <label>Email Address</label>
+            <div className="login-field">
+              <label htmlFor="auth-email">Work Email</label>
               <input
+                id="auth-email"
                 type="email"
-                placeholder="you@example.com"
+                placeholder="you@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </div>
 
-            <div className="login-form-group">
-              <label>Password</label>
-
-              <div className="login-password-wrapper">
+            <div className="login-field">
+              <div className="login-field-head">
+                <label htmlFor="auth-password">Password</label>
+                {isLogin && (
+                  <button type="button" className="login-forgot">
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="login-password-wrap">
                 <input
+                  id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   placeholder="Enter your password"
                   value={password}
@@ -221,11 +150,11 @@ function LoginPage() {
                   required
                   minLength={6}
                 />
-
                 <button
                   type="button"
-                  className="login-show-password"
-                  onClick={() => setShowPassword(!showPassword)}
+                  className="login-eye-btn"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword((v) => !v)}
                 >
                   {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -233,46 +162,35 @@ function LoginPage() {
             </div>
 
             {isLogin && (
-              <div className="login-form-options">
-                <label className="login-remember">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(e) => setRemember(e.target.checked)}
-                  />
-                  Remember me
-                </label>
-
-                <button type="button" className="login-forgot">
-                  Forgot password?
-                </button>
-              </div>
+              <label className="login-remember">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                />
+                <span>Keep me signed in on this device</span>
+              </label>
             )}
 
             {errorMsg && <div className="login-error">{errorMsg}</div>}
 
             <button type="submit" className="login-submit-btn" disabled={loading}>
               <span>
-                {loading
-                  ? 'Authenticating...'
-                  : isLogin
-                    ? 'Sign In to Workspace'
-                    : 'Create Account'}
+                {loading ? 'Signing in...' : isLogin ? 'Continue to Workspace' : 'Create Workspace'}
               </span>
-              <ArrowRight size={16} />
+              <ArrowRight size={15} />
             </button>
           </form>
 
-          <div className="login-card-footer">
+          <div className="login-security-note">
             <ShieldCheck size={13} />
-            <span>Argon2id authentication · Zero-data-custody workspace</span>
+            <span>Encrypted authentication · Zero-disk credential storage</span>
           </div>
         </section>
       </main>
 
       <footer className="login-footer">
-        <span>© 2026 QueryBridge AI. All rights reserved.</span>
-        <span>Intelligent Data. Simplified.</span>
+        <span>QueryBridge AI · Multi-Tenant Data &amp; Document Intelligence</span>
       </footer>
     </div>
   )
