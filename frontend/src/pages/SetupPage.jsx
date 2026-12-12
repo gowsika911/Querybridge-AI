@@ -1,9 +1,12 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, Check, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ArrowLeft, Check, Database, Eye, EyeOff, KeyRound, Layers, ShieldCheck } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext'
 import api from '../services/api'
 import './SetupPage.css'
+
+const WAVE_COUNT = 11
+const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
 
 function SetupPage() {
   const navigate = useNavigate()
@@ -42,7 +45,7 @@ function SetupPage() {
       })
       navigate('/chat')
     } catch (err) {
-      // Allow previewing the workspace if backend isn't running locally
+      // Allow previewing the workspace smoothly if local FastAPI server isn't running
       if (!err.response) {
         connectSession({
           nextDbUri: dbUri || 'postgresql://postgres:demo@pooler.supabase.com:5432/postgres',
@@ -72,139 +75,210 @@ function SetupPage() {
 
   return (
     <div className="setup-page">
-      <nav className="setup-navbar">
-        <div className="setup-logo" onClick={() => navigate('/')} style={{ cursor: 'pointer' }}>
-          <img src="/assets/logo.svg" alt="QueryBridge AI" width={34} height={34} />
-          <span>
-            Query<b>Bridge</b> AI
-          </span>
+      {/* Option 1 + 2 Minimal Bottom Silk Waves */}
+      <div className="setup-ambient" aria-hidden="true">
+        <svg className="setup-wave-svg" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="qbSetupWave" x1="0%" y1="85%" x2="100%" y2="55%">
+              <stop offset="0%" stopColor="#6929C4" stopOpacity="0.06" />
+              <stop offset="30%" stopColor="#6929C4" stopOpacity="0.14" />
+              <stop offset="55%" stopColor="#8538E8" stopOpacity="0.17" />
+              <stop offset="82%" stopColor="#6025C9" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="#8538E8" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <g>
+            {WAVE_INDICES.map((i) => {
+              const t = (i / (WAVE_COUNT - 1)) * 2 - 1
+              const y0 = 755 + t * 52
+              const c1y = 635 + t * 58
+              const c2y = 775 + t * 26
+              const py = 738 - t * 3
+              const c3y = 701 - t * 32
+              const c4y = 590 - t * 56
+              const ey = 625 - t * 72
+              const edgeWeight = 0.55 + 0.45 * Math.abs(t)
+
+              return (
+                <path
+                  key={i}
+                  d={`M -50 ${y0.toFixed(1)} C 190 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 600 ${py.toFixed(1)} C 770 ${c3y.toFixed(1)}, 1010 ${c4y.toFixed(1)}, 1490 ${ey.toFixed(1)}`}
+                  fill="none"
+                  stroke="url(#qbSetupWave)"
+                  strokeOpacity={edgeWeight.toFixed(2)}
+                  strokeWidth="0.95"
+                />
+              )
+            })}
+          </g>
+        </svg>
+      </div>
+
+      <header className="setup-navbar">
+        <div className="setup-navbar-inner">
+          <Link to="/" className="setup-logo">
+            <img src="/assets/logo.svg" alt="QueryBridge AI" className="setup-logo-img" />
+            <span>QueryBridge AI</span>
+          </Link>
+
+          <div className="setup-nav-right">
+            <Link to="/chat" className="setup-nav-pill">
+              <ArrowLeft size={13} />
+              <span>Workspace Chat</span>
+            </Link>
+          </div>
         </div>
-        <span className="setup-nav-text">Secure Database Connection</span>
-      </nav>
+      </header>
 
       <main className="setup-container">
         <section className="setup-info">
-          <span className="setup-tag">STEP 02 · CONFIGURATION</span>
+          <div className="setup-eyebrow">
+            <span className="setup-eyebrow-dot" aria-hidden="true" />
+            <span>STEP 02 · WORKSPACE CONFIGURATION</span>
+          </div>
 
           <h1>
             Connect your
-            <span>secure workspace.</span>
+            <br />
+            data workspace.
           </h1>
 
-          <p>
-            Connect your Supabase database to QueryBridge AI. Your database remains under your
-            control while our platform helps you explore your data.
+          <p className="setup-lead">
+            Link your database and document vector store securely. Credentials stay encrypted in
+            active session memory and never touch disk.
           </p>
 
-          <div className="setup-feature">
-            <span>01</span>
-            <div>
-              <h3>Secure connection</h3>
-              <p>Connect using your PostgreSQL Session Pooler URI (IPv4 5432).</p>
+          <div className="setup-steps">
+            <div className="setup-step-row">
+              <span className="setup-step-ico">
+                <Database size={15} />
+              </span>
+              <div>
+                <h3>Session Pooler URI</h3>
+                <p>Connect your Supabase Postgres instance cleanly over IPv4 port 5432.</p>
+              </div>
             </div>
-          </div>
 
-          <div className="setup-feature">
-            <span>02</span>
-            <div>
-              <h3>Schema discovery</h3>
-              <p>Automatically discover available tables and documents.</p>
+            <div className="setup-step-row">
+              <span className="setup-step-ico">
+                <Layers size={15} />
+              </span>
+              <div>
+                <h3>Automatic Schema Discovery</h3>
+                <p>Maps available operational tables and indexed files in seconds.</p>
+              </div>
             </div>
-          </div>
 
-          <div className="setup-feature">
-            <span>03</span>
-            <div>
-              <h3>AI configuration</h3>
-              <p>Choose Gemini, OpenAI, or Ollama — API keys live in Server RAM only.</p>
+            <div className="setup-step-row">
+              <span className="setup-step-ico">
+                <KeyRound size={15} />
+              </span>
+              <div>
+                <h3>Bring Your Own Model Key</h3>
+                <p>Choose Gemini, OpenAI/Groq, or Ollama local with memory-only key storage.</p>
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="setup-card">
-          <div className="setup-card-icon">
-            <ArrowLeftRight size={20} />
-          </div>
+        <section className="setup-card-col" aria-label="Secure Session Setup">
+          <div className="setup-card-stack">
+            <div className="setup-card-backdrop" aria-hidden="true" />
 
-          <span className="setup-welcome">DATABASE CONFIGURATION</span>
-          <h2>Secure Session Setup</h2>
-          <p className="setup-description">Enter your database and AI provider details.</p>
+            <div className="setup-card">
+              <h2>Connect databases</h2>
+              <p className="setup-description">
+                Enter your connection URIs and preferred AI engine to start querying.
+              </p>
 
-          <form onSubmit={handleConnect}>
-            <div className="setup-field">
-              <label>Supabase Database URI *</label>
-              <div className="setup-password-wrapper">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder="postgresql://postgres:password@pooler.supabase.com:5432/postgres"
-                  value={dbUri}
-                  onChange={(e) => setDbUri(e.target.value)}
-                  required
-                />
-                <button
-                  type="button"
-                  className="setup-show-password"
-                  onClick={() => setShowPassword(!showPassword)}
-                >
-                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              <form onSubmit={handleConnect} className="setup-form" autoComplete="off">
+                <div className="setup-field">
+                  <label htmlFor="setup-db-uri">Supabase Database URI *</label>
+                  <div className="setup-password-wrapper">
+                    <input
+                      id="setup-db-uri"
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="postgresql://postgres:password@pooler.supabase.com:5432/postgres"
+                      value={dbUri}
+                      onChange={(e) => setDbUri(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="setup-show-password"
+                      aria-label={showPassword ? 'Hide URI' : 'Show URI'}
+                      onClick={() => setShowPassword(!showPassword)}
+                    >
+                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="setup-field">
+                  <label htmlFor="setup-live-uri">Company Read-Only DB URI (Optional)</label>
+                  <input
+                    id="setup-live-uri"
+                    type="password"
+                    placeholder="postgresql://qb_readonly:...@db.company.com:5432/prod"
+                    value={liveDbUri}
+                    onChange={(e) => setLiveDbUri(e.target.value)}
+                  />
+                </div>
+
+                <div className="setup-field-row">
+                  <div className="setup-field">
+                    <label htmlFor="setup-provider">AI Provider</label>
+                    <select
+                      id="setup-provider"
+                      value={provider}
+                      onChange={(e) => setProvider(e.target.value)}
+                    >
+                      <option value="gemini">Google Gemini 2.5</option>
+                      <option value="openai">Groq / OpenAI</option>
+                      <option value="ollama">Ollama Local</option>
+                    </select>
+                  </div>
+
+                  <div className="setup-field">
+                    <label htmlFor="setup-api-key">API Key (Optional)</label>
+                    <input
+                      id="setup-api-key"
+                      type="password"
+                      placeholder="Memory-only key"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {error && <div className="setup-error">{error}</div>}
+
+                <button type="submit" className="setup-submit" disabled={loading}>
+                  {loading ? 'Connecting securely...' : 'Connect & Open Workspace'}
                 </button>
+
+                <button type="button" className="setup-demo-btn" onClick={handleDemoWorkspace}>
+                  Continue with Demo Workspace
+                </button>
+              </form>
+
+              {connection && (
+                <div className="setup-success">
+                  <h3>
+                    <Check size={15} /> Database Connected
+                  </h3>
+                  <p>
+                    Tables: {connection.tables?.length ?? 0} · Docs:{' '}
+                    {connection.documents?.length ?? 0}
+                  </p>
+                </div>
+              )}
+
+              <div className="setup-footer">
+                <ShieldCheck size={14} />
+                <span>Encrypted in active memory only · Never saved to browser disk</span>
               </div>
             </div>
-
-            <div className="setup-field">
-              <label>Company Live Database URI (Optional · Read-Only)</label>
-              <input
-                type="password"
-                placeholder="postgresql://qb_readonly:...@db.company.com:5432/prod"
-                value={liveDbUri}
-                onChange={(e) => setLiveDbUri(e.target.value)}
-              />
-            </div>
-
-            <div className="setup-field">
-              <label>AI Provider</label>
-              <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                <option value="gemini">Google Gemini 2.5</option>
-                <option value="openai">Groq / OpenAI</option>
-                <option value="ollama">Ollama Local</option>
-              </select>
-            </div>
-
-            <div className="setup-field">
-              <label>AI API Key (Optional · RAM Only)</label>
-              <input
-                type="password"
-                placeholder="Enter your runtime AI provider API key"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-            </div>
-
-            {error && <div className="setup-error">{error}</div>}
-
-            <button type="submit" className="setup-submit" disabled={loading}>
-              {loading ? 'Connecting...' : 'Connect Securely →'}
-            </button>
-
-            <button type="button" className="setup-demo-btn" onClick={handleDemoWorkspace}>
-              Continue with Demo Workspace →
-            </button>
-          </form>
-
-          {connection && (
-            <div className="setup-success">
-              <h3>
-                <Check size={15} /> Database Connected Successfully
-              </h3>
-              <p>Tables discovered: {connection.tables?.length ?? 0}</p>
-              <p>Documents found: {connection.documents?.length ?? 0}</p>
-              <p>Live database: {connection.live_db_connected ? 'Connected' : 'Not connected'}</p>
-            </div>
-          )}
-
-          <div className="setup-footer">
-            <ShieldCheck size={13} />
-            <span>Your credentials are encrypted in RAM and never written to browser storage.</span>
           </div>
         </section>
       </main>

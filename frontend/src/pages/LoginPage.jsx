@@ -65,6 +65,12 @@ function LoginPage() {
     }
   }
 
+  function switchAuthMode(nextMode) {
+    setForgotOpen(false)
+    setErrorMsg('')
+    setSearchParams({ mode: nextMode })
+  }
+
   return (
     <div className="login-page">
       {/* Option 1 + 2: Minimal Low-Opacity Bottom Silk Waves (No Scattered Dots) */}
@@ -132,14 +138,14 @@ function LoginPage() {
             <button
               type="button"
               className={`login-hdr-btn ${isLogin ? 'active' : 'ghost'}`}
-              onClick={() => setSearchParams({ mode: 'login' })}
+              onClick={() => switchAuthMode('login')}
             >
               Sign In
             </button>
             <button
               type="button"
               className={`login-hdr-btn ${!isLogin ? 'active' : 'ghost'}`}
-              onClick={() => setSearchParams({ mode: 'register' })}
+              onClick={() => switchAuthMode('register')}
             >
               Sign Up
             </button>
@@ -299,7 +305,7 @@ function LoginPage() {
                 <button
                   type="button"
                   className="login-switch-link"
-                  onClick={() => setSearchParams({ mode: isLogin ? 'register' : 'login' })}
+                  onClick={() => switchAuthMode(isLogin ? 'register' : 'login')}
                 >
                   {isLogin ? 'Create an account' : 'Sign in'}
                 </button>

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Upload } from 'lucide-react'
+import { ArrowRight, FileText, FolderOpen, Upload } from 'lucide-react'
 import WorkspaceShell from '../components/WorkspaceShell'
 import { useWorkspace } from '../context/WorkspaceContext'
 import './WorkspaceViews.css'
@@ -20,106 +20,114 @@ export default function FileManager() {
   return (
     <WorkspaceShell>
       <div className="wv-pad-view">
-        <input
-          ref={fileRef}
-          type="file"
-          style={{ display: 'none' }}
-          accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
-          onChange={handleUpload}
-        />
+        <div className="wv-inner">
+          <input
+            ref={fileRef}
+            type="file"
+            style={{ display: 'none' }}
+            accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
+            onChange={handleUpload}
+          />
 
-        <div className="wv-header">
-          <div>
-            <h2>Output Folders &amp; Files</h2>
-            <p>Saved Q&amp;A summaries and indexed documents synced via Tenant RLS &amp; Supabase BYOS.</p>
-          </div>
+          <div className="wv-header">
+            <div>
+              <h2>Files &amp; Output Folders</h2>
+              <p>Saved chat reports and uploaded documents indexed privately in your workspace.</p>
+            </div>
 
-          <div className="wv-scope-toggle" role="group" aria-label="Storage Scope">
-            <button
-              type="button"
-              className={scope === 'confidential' ? 'active' : ''}
-              onClick={() => setScope('confidential')}
-            >
-              Confidential (Supabase BYOS)
-            </button>
-            <button
-              type="button"
-              className={scope === 'general' ? 'active' : ''}
-              onClick={() => setScope('general')}
-            >
-              General (App DB · RLS)
-            </button>
-          </div>
-        </div>
-
-        <div className="wv-upload-box">
-          <div>
-            <h3>Upload PDFs, Photo-PDFs, Word Docs, or Excel/CSV</h3>
-            <p>
-              Auto-triggers RapidOCR (200 DPI) on scanned PDFs · FastEmbed 384-dim · Staging &amp;
-              Swap for Excel
-            </p>
-          </div>
-          <button
-            type="button"
-            className="wv-primary-btn"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Upload size={15} />
-            <span>Select Files to Index</span>
-          </button>
-        </div>
-
-        <h3 className="wv-sec-title">Saved Output Folders (qb_user_artifacts)</h3>
-        <div className="wv-grid-cards">
-          {artifacts.map((art, idx) => (
-            <div
-              key={art.id}
-              className={`wv-stat-card ${idx % 3 === 1 ? 'amber' : idx % 3 === 2 ? 'emerald' : ''}`}
-            >
-              <small>{art.tag}</small>
-              <strong>{art.name}</strong>
-              <p>{art.note}</p>
+            <div className="wv-scope-toggle" role="group" aria-label="Storage Scope">
               <button
                 type="button"
-                className="wv-link-btn"
-                onClick={() => {
-                  openThread(art.threadId)
-                  navigate('/chat')
-                }}
+                className={scope === 'confidential' ? 'active' : ''}
+                onClick={() => setScope('confidential')}
               >
-                Open Thread <ArrowRight size={12} style={{ display: 'inline' }} />
+                Private Supabase
+              </button>
+              <button
+                type="button"
+                className={scope === 'general' ? 'active' : ''}
+                onClick={() => setScope('general')}
+              >
+                Workspace General
               </button>
             </div>
-          ))}
-        </div>
+          </div>
 
-        <h3 className="wv-sec-title">Indexed Knowledge Files (qb_documents)</h3>
-        <div className="wv-tbl-wrap">
-          <table className="wv-tbl">
-            <thead>
-              <tr>
-                <th>Filename</th>
-                <th>Storage Scope</th>
-                <th>Pipeline</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {documents.map((doc) => (
-                <tr key={doc.name}>
-                  <td>
-                    <strong>{doc.name}</strong>
-                  </td>
-                  <td>{doc.scope}</td>
-                  <td>{doc.parser}</td>
-                  <td>
-                    <span className="wv-status-badge">{doc.status}</span>
-                  </td>
+          <div className="wv-upload-box">
+            <div className="wv-upload-left">
+              <span className="wv-upload-ico">
+                <Upload size={17} />
+              </span>
+              <div>
+                <h3>Upload PDFs, Scanned Docs, Word, or Spreadsheets</h3>
+                <p>Supports PDF, DOCX, XLSX, CSV, and images — searchable with citations in chat.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="wv-primary-btn"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload size={14} />
+              <span>Upload Files</span>
+            </button>
+          </div>
+
+          <div className="wv-sec-head">
+            <FolderOpen size={15} color="#6929c4" />
+            <h3 className="wv-sec-title">Saved Output Folders</h3>
+          </div>
+          <div className="wv-grid-cards">
+            {artifacts.map((art) => (
+              <div key={art.id} className="wv-card">
+                <span className="wv-card-tag">{art.tag}</span>
+                <strong>{art.name}</strong>
+                <p>{art.note}</p>
+                <button
+                  type="button"
+                  className="wv-link-btn"
+                  onClick={() => {
+                    openThread(art.threadId)
+                    navigate('/chat')
+                  }}
+                >
+                  <span>Open Thread</span>
+                  <ArrowRight size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="wv-sec-head">
+            <FileText size={15} color="#6929c4" />
+            <h3 className="wv-sec-title">Indexed Knowledge Files</h3>
+          </div>
+          <div className="wv-tbl-wrap">
+            <table className="wv-tbl">
+              <thead>
+                <tr>
+                  <th>Filename</th>
+                  <th>Storage Scope</th>
+                  <th>Processing</th>
+                  <th>Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {documents.map((doc) => (
+                  <tr key={doc.name}>
+                    <td>
+                      <strong>{doc.name}</strong>
+                    </td>
+                    <td>{doc.scope}</td>
+                    <td>{doc.parser}</td>
+                    <td>
+                      <span className="wv-status-badge">{doc.status}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </WorkspaceShell>
