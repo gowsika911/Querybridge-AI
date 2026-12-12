@@ -28,28 +28,6 @@
   height: 100%;
 }
 
-.login-orbit-pulse {
-  transform-origin: 0 0;
-  animation: qbOrbitBreathe 6.5s ease-in-out infinite;
-}
-
-@keyframes qbOrbitBreathe {
-  0%, 100% {
-    transform: scale(0.985);
-    opacity: 0.85;
-  }
-  50% {
-    transform: scale(1.032);
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .login-orbit-pulse {
-    animation: none;
-  }
-}
-
 /* Header Bar: Option A Soft Lavender Frosted Rectangle Strip */
 .login-navbar {
   width: 100%;
@@ -160,16 +138,16 @@
   box-shadow: 0 6px 16px -4px rgba(91, 33, 182, 0.42);
 }
 
-/* Main 2-Column Stage */
+/* Main 2-Column Stage: Card Top and Left Text Start on the Exact Same Row */
 .login-main {
   flex: 1;
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 28px 36px 40px;
+  padding: clamp(54px, 8vh, 84px) 36px 40px;
   display: grid;
   grid-template-columns: 1.08fr 0.92fr;
-  align-items: center;
+  align-items: start;
   gap: 56px;
   position: relative;
   z-index: 5;
@@ -178,6 +156,7 @@
 /* Left Hero Column */
 .login-hero-col {
   max-width: 510px;
+  padding-top: 6px;
 }
 
 .login-eyebrow {

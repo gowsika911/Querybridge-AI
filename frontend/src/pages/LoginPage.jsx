@@ -11,26 +11,19 @@ const TOP_LINKS = [
   { label: 'Pricing', to: '/?tab=pricing' },
 ]
 
-const ORBIT_RINGS = [
-  { r: 215, opacity: 0.22, dash: '', delay: 0 },
-  { r: 270, opacity: 0.19, dash: '4 8', delay: -0.75 },
-  { r: 330, opacity: 0.16, dash: '', delay: -1.5 },
-  { r: 400, opacity: 0.14, dash: '', delay: -2.25 },
-  { r: 475, opacity: 0.11, dash: '5 9', delay: -3.0 },
-  { r: 555, opacity: 0.085, dash: '', delay: -3.75 },
-  { r: 645, opacity: 0.06, dash: '', delay: -4.5 },
-]
+const WAVE_COUNT = 32
+const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
 
 const HALO_COUNT = 180
 const HALO_PARTICLES = Array.from({ length: HALO_COUNT }, (_, i) => {
-  // Deterministic golden-angle radial halo centered behind the auth card
+  // Deterministic golden-angle radial sprinkle dots centered behind the auth card
   const norm = i / (HALO_COUNT - 1)
   const radius = 190 + Math.sqrt(norm) * 430
   const angleRad = i * 2.39996323
   const x = 980 + Math.cos(angleRad) * radius * 1.12
-  const y = 395 + Math.sin(angleRad) * radius * 0.88
+  const y = 415 + Math.sin(angleRad) * radius * 0.88
   const deg = (angleRad * 180) / Math.PI
-  const fade = Math.max(0.06, 0.36 * (1 - norm * 0.78))
+  const fade = Math.max(0.06, 0.34 * (1 - norm * 0.78))
   const len = 3.2 + (i % 3) * 1.4
   return { id: i, x, y, deg, fade, len }
 })
@@ -87,45 +80,31 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Concentric Dark-Purple Orbital Circles + rgb(98, 51, 214) Sprinkle Dots */}
+      {/* Low Static Dark-Purple Twisted Ribbon + rgb(98, 51, 214) Sprinkle Dots */}
       <div className="login-ambient" aria-hidden="true">
         <svg
           className="login-halo-svg"
-          viewBox="0 0 1440 780"
+          viewBox="0 0 1440 820"
           preserveAspectRatio="xMidYMid slice"
         >
           <defs>
-            <radialGradient id="qbSprinkleFade" cx="68%" cy="50%" r="54%">
+            <linearGradient id="qbLowRibbon" x1="0%" y1="75%" x2="100%" y2="40%">
+              <stop offset="0%" stopColor="#4C1D95" stopOpacity="0.16" />
+              <stop offset="26%" stopColor="#4C1D95" stopOpacity="0.34" />
+              <stop offset="48%" stopColor="rgb(98, 51, 214)" stopOpacity="0.46" />
+              <stop offset="74%" stopColor="#3B0764" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#5B21B6" stopOpacity="0.06" />
+            </linearGradient>
+            <radialGradient id="qbSprinkleFade" cx="68%" cy="52%" r="52%">
               <stop offset="35%" stopColor="#FFFFFF" stopOpacity="1" />
               <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
             </radialGradient>
             <mask id="qbSprinkleMask">
-              <rect width="1440" height="780" fill="url(#qbSprinkleFade)" />
+              <rect width="1440" height="820" fill="url(#qbSprinkleFade)" />
             </mask>
           </defs>
 
           <g mask="url(#qbSprinkleMask)">
-            <g transform="translate(980 395)">
-              {ORBIT_RINGS.map((ring) => (
-                <g
-                  key={ring.r}
-                  className="login-orbit-pulse"
-                  style={{ animationDelay: `${ring.delay}s` }}
-                >
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={ring.r}
-                    fill="none"
-                    stroke="#4C1D95"
-                    strokeOpacity={ring.opacity}
-                    strokeWidth="1.1"
-                    strokeDasharray={ring.dash || undefined}
-                  />
-                </g>
-              ))}
-            </g>
-
             {HALO_PARTICLES.map((p) => (
               <rect
                 key={p.id}
@@ -139,6 +118,31 @@ function LoginPage() {
                 transform={`rotate(${p.deg.toFixed(1)} ${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
               />
             ))}
+          </g>
+
+          <g>
+            {WAVE_INDICES.map((i) => {
+              const t = (i / (WAVE_COUNT - 1)) * 2 - 1
+              const y0 = 745 + t * 115
+              const c1y = 520 + t * 125
+              const c2y = 765 + t * 48
+              const py = 745 - t * 4
+              const c3y = 725 - t * 56
+              const c4y = 535 - t * 110
+              const ey = 575 - t * 150
+              const edgeBoost = 0.45 + 0.55 * Math.abs(t)
+
+              return (
+                <path
+                  key={i}
+                  d={`M -50 ${y0.toFixed(1)} C 180 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 590 ${py.toFixed(1)} C 750 ${c3y.toFixed(1)}, 990 ${c4y.toFixed(1)}, 1490 ${ey.toFixed(1)}`}
+                  fill="none"
+                  stroke="url(#qbLowRibbon)"
+                  strokeOpacity={edgeBoost.toFixed(2)}
+                  strokeWidth="1.05"
+                />
+              )
+            })}
           </g>
         </svg>
       </div>
