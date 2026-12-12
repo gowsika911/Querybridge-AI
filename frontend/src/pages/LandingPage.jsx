@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, CreditCard, Home, LayoutGrid, Shield, ShieldCheck, User, X } from 'lucide-react'
 import {
   DEPTS,
@@ -18,7 +18,10 @@ const NAV_ITEMS = [
 
 export default function LandingPage() {
   const navigate = useNavigate()
-  const [panel, setPanel] = useState('home')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab')
+  const panel = ['home', 'flow', 'security', 'pricing'].includes(initialTab) ? initialTab : 'home'
+  const setPanel = (id) => setSearchParams(id === 'home' ? {} : { tab: id })
   const [deptIdx, setDeptIdx] = useState(0)
   const [roleIdx, setRoleIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)

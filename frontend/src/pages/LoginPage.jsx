@@ -1,8 +1,17 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff } from 'lucide-react'
 import api from '../services/api'
 import './LoginPage.css'
+
+const TOP_LINKS = [
+  { label: 'Home', to: '/' },
+  { label: 'Features', to: '/?tab=flow' },
+  { label: 'Security', to: '/?tab=security' },
+  { label: 'Pricing', to: '/?tab=pricing' },
+]
+
+const WAVE_INDICES = Array.from({ length: 22 }, (_, i) => i)
 
 function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -12,7 +21,6 @@ function LoginPage() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [remember, setRemember] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -57,141 +65,187 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      <div className="login-aura" aria-hidden="true" />
+      {/* Ambient Purple Wave Mesh & Glows */}
+      <div className="login-ambient" aria-hidden="true">
+        <svg
+          className="login-wave-svg"
+          viewBox="0 0 1440 620"
+          preserveAspectRatio="none"
+        >
+          {WAVE_INDICES.map((i) => {
+            const offset = i * 9
+            const yStart = 210 + offset
+            const yC1 = 560 - offset * 1.15
+            const yC2 = 40 + offset * 0.9
+            const yEnd = 330 + offset * 0.7
+            return (
+              <path
+                key={i}
+                d={`M -60 ${yStart} C 360 ${yC1}, 820 ${yC2}, 1500 ${yEnd}`}
+                fill="none"
+                stroke="rgba(167, 139, 250, 0.16)"
+                strokeWidth="1.05"
+              />
+            )
+          })}
+        </svg>
+      </div>
 
       <header className="login-navbar">
-        <Link to="/" className="login-logo">
-          <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
-          <span>QueryBridge AI</span>
-        </Link>
+        <div className="login-nav-left">
+          <Link to="/" className="login-logo">
+            <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
+            <span>QueryBridge AI</span>
+          </Link>
+        </div>
 
-        <Link to="/" className="login-back-link">
-          <ArrowLeft size={14} />
-          <span>Back</span>
-        </Link>
+        <nav className="login-top-pill" aria-label="Primary Navigation">
+          {TOP_LINKS.map((item) => (
+            <Link key={item.label} to={item.to} className="login-top-link">
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="login-nav-right">
+          <button
+            type="button"
+            className={`login-hdr-btn ${isLogin ? 'active' : 'ghost'}`}
+            onClick={() => setSearchParams({ mode: 'login' })}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            className={`login-hdr-btn ${!isLogin ? 'active' : 'ghost'}`}
+            onClick={() => setSearchParams({ mode: 'register' })}
+          >
+            Sign Up
+          </button>
+        </div>
       </header>
 
-      <main className="login-center-stage">
-        <section className="login-card" aria-label={isLogin ? 'Sign In' : 'Create Account'}>
-          <div className="login-card-top">
-            <img src="/assets/logo.svg" alt="" className="login-card-mark" />
-            <h1>{isLogin ? 'Welcome back' : 'Create your account'}</h1>
-            <p>
-              {isLogin
-                ? 'Sign in to access your private SQL and document workspace.'
-                : 'Start querying databases and uploaded files in plain English.'}
-            </p>
+      <main className="login-main">
+        <section className="login-hero-col">
+          <div className="login-eyebrow">
+            <span className="login-eyebrow-dot" aria-hidden="true" />
+            <span>QUERYBRIDGE AI / WORKSPACE ACCESS</span>
           </div>
 
-          <div className="login-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isLogin}
-              className={isLogin ? 'active' : ''}
-              onClick={() => setSearchParams({ mode: 'login' })}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isLogin}
-              className={!isLogin ? 'active' : ''}
-              onClick={() => setSearchParams({ mode: 'register' })}
-            >
-              Create Account
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="login-form">
-            {!isLogin && (
-              <div className="login-field">
-                <label htmlFor="auth-name">Full Name</label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  placeholder="Enter your full name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
+          <h1 className="login-headline">
+            {isLogin ? (
+              <>
+                Pick up where
+                <br />
+                you left off.
+              </>
+            ) : (
+              <>
+                Start exploring
+                <br />
+                your data.
+              </>
             )}
+          </h1>
 
-            <div className="login-field">
-              <label htmlFor="auth-email">Work Email</label>
-              <input
-                id="auth-email"
-                type="email"
-                placeholder="you@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
+          <p className="login-subcopy">
+            {isLogin
+              ? 'Return to your QueryBridge AI workspace to keep asking questions and reviewing results.'
+              : 'Ask your first question in plain language. Follow the answer back to the SQL.'}
+          </p>
 
-            <div className="login-field">
-              <div className="login-field-head">
-                <label htmlFor="auth-password">Password</label>
-                {isLogin && (
-                  <button type="button" className="login-forgot">
-                    Forgot password?
-                  </button>
+          <div className="login-flow-pills" aria-label="Query workflow">
+            <span className="login-step-pill">Question</span>
+            <ArrowRight size={13} className="login-step-arrow" />
+            <span className="login-step-pill">SQL</span>
+            <ArrowRight size={13} className="login-step-arrow" />
+            <span className="login-step-pill">Result</span>
+          </div>
+        </section>
+
+        <section className="login-card-col" aria-label={isLogin ? 'Sign in' : 'Create your account'}>
+          <div className="login-card-stack">
+            <div className="login-card-backdrop" aria-hidden="true" />
+
+            <div className="login-card">
+              <h2>{isLogin ? 'Sign in' : 'Create your account'}</h2>
+              <p className="login-card-sub">
+                {isLogin
+                  ? 'Enter your details to access your workspace.'
+                  : 'Use your work email to get started.'}
+              </p>
+
+              <form onSubmit={handleSubmit} className="login-form">
+                {!isLogin && (
+                  <div className="login-field">
+                    <label htmlFor="auth-name">Full name</label>
+                    <input
+                      id="auth-name"
+                      type="text"
+                      placeholder="Your name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                    />
+                  </div>
                 )}
-              </div>
-              <div className="login-password-wrap">
-                <input
-                  id="auth-password"
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={6}
-                />
+
+                <div className="login-field">
+                  <label htmlFor="auth-email">Work email</label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    placeholder="you@company.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="login-field">
+                  <label htmlFor="auth-password">Password</label>
+                  <div className="login-password-wrap">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder={isLogin ? 'Enter your password' : 'Create a password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      minLength={6}
+                    />
+                    <button
+                      type="button"
+                      className="login-eye-btn"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+
+                {errorMsg && <div className="login-error">{errorMsg}</div>}
+
+                <button type="submit" className="login-submit-btn" disabled={loading}>
+                  {loading ? 'Authenticating...' : isLogin ? 'Sign in' : 'Create account'}
+                </button>
+              </form>
+
+              <p className="login-switch-row">
+                {isLogin ? 'New to QueryBridge AI?' : 'Already have an account?'}{' '}
                 <button
                   type="button"
-                  className="login-eye-btn"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword((v) => !v)}
+                  className="login-switch-link"
+                  onClick={() => setSearchParams({ mode: isLogin ? 'register' : 'login' })}
                 >
-                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  {isLogin ? 'Create an account' : 'Sign in'}
                 </button>
-              </div>
+              </p>
             </div>
-
-            {isLogin && (
-              <label className="login-remember">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
-                />
-                <span>Keep me signed in on this device</span>
-              </label>
-            )}
-
-            {errorMsg && <div className="login-error">{errorMsg}</div>}
-
-            <button type="submit" className="login-submit-btn" disabled={loading}>
-              <span>
-                {loading ? 'Signing in...' : isLogin ? 'Continue to Workspace' : 'Create Workspace'}
-              </span>
-              <ArrowRight size={15} />
-            </button>
-          </form>
-
-          <div className="login-security-note">
-            <ShieldCheck size={13} />
-            <span>Encrypted authentication · Zero-disk credential storage</span>
           </div>
         </section>
       </main>
-
-      <footer className="login-footer">
-        <span>QueryBridge AI · Multi-Tenant Data &amp; Document Intelligence</span>
-      </footer>
     </div>
   )
 }
