@@ -83,7 +83,7 @@ function LoginPage() {
                 key={i}
                 d={`M -60 ${yStart} C 360 ${yC1}, 820 ${yC2}, 1500 ${yEnd}`}
                 fill="none"
-                stroke="rgba(167, 139, 250, 0.16)"
+                stroke="rgba(109, 40, 217, 0.14)"
                 strokeWidth="1.05"
               />
             )

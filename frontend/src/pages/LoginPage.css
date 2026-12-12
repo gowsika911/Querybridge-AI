@@ -1,14 +1,14 @@
-/* Login & Sign Up — Inspired by Reference 2-Column Split on Deep 3-Color Purple Mesh */
+/* Login & Sign Up — Reference 2-Column Wave Mesh Layout in Light 60-30-10 Purple Theme */
 
 .login-page {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(ellipse 68% 60% at 72% 48%, rgba(109, 40, 217, 0.34) 0%, rgba(23, 7, 51, 0) 70%),
-    radial-gradient(ellipse 55% 55% at 18% 82%, rgba(91, 33, 182, 0.28) 0%, rgba(9, 3, 22, 0) 72%),
-    linear-gradient(155deg, #0b041c 0%, var(--qb-purple-deep) 52%, #1d0942 100%);
-  color: #ffffff;
+    radial-gradient(ellipse 64% 58% at 76% 46%, rgba(124, 58, 237, 0.13) 0%, rgba(246, 244, 252, 0) 70%),
+    radial-gradient(ellipse 56% 52% at 16% 84%, rgba(147, 51, 234, 0.1) 0%, rgba(239, 234, 255, 0) 72%),
+    linear-gradient(155deg, #fcfbff 0%, var(--qb-bg-soft) 48%, var(--qb-bg) 100%);
+  color: var(--qb-ink);
   position: relative;
   overflow: hidden;
 }
@@ -28,7 +28,7 @@
   bottom: -6%;
   width: 108%;
   height: 62%;
-  opacity: 0.92;
+  opacity: 0.95;
 }
 
 /* Header Bar matching Reference Topbar */
@@ -43,7 +43,7 @@
   gap: 16px;
   position: relative;
   z-index: 10;
-  border-bottom: 1px dashed rgba(196, 181, 253, 0.16);
+  border-bottom: 1px dashed rgba(91, 33, 182, 0.16);
 }
 
 .login-nav-left {
@@ -58,7 +58,7 @@
   gap: 10px;
   font-size: 15.5px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--qb-ink);
   text-decoration: none;
   letter-spacing: -0.02em;
 }
@@ -77,9 +77,10 @@
   gap: 4px;
   padding: 5px 10px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(196, 181, 253, 0.16);
-  backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid var(--qb-border-subtle);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px -6px rgba(23, 7, 51, 0.08);
 }
 
 .login-top-link {
@@ -87,14 +88,14 @@
   border-radius: var(--qb-radius-pill);
   font-size: 12.5px;
   font-weight: 500;
-  color: rgba(237, 233, 254, 0.8);
+  color: var(--qb-ink-2);
   text-decoration: none;
   transition: color 0.14s ease, background 0.14s ease;
 }
 
 .login-top-link:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--qb-purple);
+  background: var(--qb-purple-tint);
 }
 
 .login-nav-right {
@@ -115,21 +116,22 @@
 }
 
 .login-hdr-btn.ghost {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(196, 181, 253, 0.22);
-  color: rgba(237, 233, 254, 0.9);
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--qb-border-subtle);
+  color: var(--qb-ink-2);
 }
 
 .login-hdr-btn.ghost:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: #ffffff;
+  border-color: var(--qb-purple-light);
+  color: var(--qb-purple);
 }
 
 .login-hdr-btn.active {
-  background: linear-gradient(135deg, var(--qb-purple-2), var(--qb-purple));
-  border: 1px solid rgba(196, 181, 253, 0.45);
+  background: linear-gradient(135deg, var(--qb-purple), var(--qb-purple-2));
+  border: 1px solid transparent;
   color: #ffffff;
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.42);
+  box-shadow: 0 6px 16px -4px rgba(91, 33, 182, 0.42);
 }
 
 /* Main 2-Column Stage */
@@ -158,13 +160,14 @@
   gap: 8px;
   padding: 6px 13px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(196, 181, 253, 0.2);
-  color: var(--qb-purple-soft);
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--qb-border-subtle);
+  color: var(--qb-purple);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
   margin-bottom: 22px;
+  box-shadow: 0 4px 12px rgba(23, 7, 51, 0.05);
 }
 
 .login-eyebrow-dot {
@@ -172,7 +175,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--qb-emerald-live);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
 }
 
 .login-headline {
@@ -181,7 +184,7 @@
   line-height: 1.04;
   letter-spacing: -0.035em;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--qb-ink);
 }
 
 .login-subcopy {
@@ -189,8 +192,8 @@
   max-width: 420px;
   font-size: 15px;
   line-height: 1.58;
-  color: rgba(237, 233, 254, 0.78);
-  font-weight: 400;
+  color: var(--qb-ink-2);
+  font-weight: 450;
 }
 
 .login-flow-pills {
@@ -203,15 +206,16 @@
 .login-step-pill {
   padding: 5px 13px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(124, 58, 237, 0.18);
-  border: 1px solid rgba(196, 181, 253, 0.25);
-  color: #ede9fe;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--qb-border-subtle);
+  color: var(--qb-purple);
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(23, 7, 51, 0.04);
 }
 
 .login-step-arrow {
-  color: rgba(196, 181, 253, 0.7);
+  color: var(--qb-purple-light);
 }
 
 /* Right Stacked Card Column */
@@ -225,25 +229,25 @@
   width: min(410px, 100%);
 }
 
-/* Subtle offset glass backplate matching screenshot */
+/* Subtle offset lavender glass backplate matching screenshot */
 .login-card-backdrop {
   position: absolute;
   inset: 14px -14px -14px 14px;
   border-radius: 22px;
-  background: rgba(196, 181, 253, 0.08);
-  border: 1px solid rgba(196, 181, 253, 0.22);
+  background: rgba(124, 58, 237, 0.07);
+  border: 1px solid rgba(124, 58, 237, 0.2);
   backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
 .login-card {
   position: relative;
-  background: linear-gradient(180deg, #ffffff 0%, #f3eeff 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f8f5ff 100%);
   color: var(--qb-ink);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--qb-border-subtle);
   border-radius: 22px;
   padding: 34px 30px 28px;
-  box-shadow: 0 28px 64px -14px rgba(9, 3, 22, 0.65);
+  box-shadow: 0 24px 60px -18px rgba(91, 33, 182, 0.2);
 }
 
 .login-card h2 {
@@ -346,7 +350,7 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 10px 24px -6px rgba(109, 40, 217, 0.58);
+  box-shadow: 0 10px 24px -6px rgba(109, 40, 217, 0.48);
   transition: transform 0.14s ease, filter 0.14s ease;
 }
 
