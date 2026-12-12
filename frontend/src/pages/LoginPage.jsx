@@ -11,22 +11,8 @@ const TOP_LINKS = [
   { label: 'Pricing', to: '/?tab=pricing' },
 ]
 
-const WAVE_COUNT = 32
+const WAVE_COUNT = 11
 const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
-
-const HALO_COUNT = 180
-const HALO_PARTICLES = Array.from({ length: HALO_COUNT }, (_, i) => {
-  // Deterministic golden-angle radial sprinkle dots centered behind the auth card
-  const norm = i / (HALO_COUNT - 1)
-  const radius = 190 + Math.sqrt(norm) * 430
-  const angleRad = i * 2.39996323
-  const x = 980 + Math.cos(angleRad) * radius * 1.12
-  const y = 415 + Math.sin(angleRad) * radius * 0.88
-  const deg = (angleRad * 180) / Math.PI
-  const fade = Math.max(0.06, 0.34 * (1 - norm * 0.78))
-  const len = 3.2 + (i % 3) * 1.4
-  return { id: i, x, y, deg, fade, len }
-})
 
 function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -80,7 +66,7 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Low Static Dark-Purple Twisted Ribbon + rgb(98, 51, 214) Sprinkle Dots */}
+      {/* Option 1 + 2: Minimal Low-Opacity Bottom Silk Waves (No Scattered Dots) */}
       <div className="login-ambient" aria-hidden="true">
         <svg
           className="login-halo-svg"
@@ -88,58 +74,35 @@ function LoginPage() {
           preserveAspectRatio="xMidYMid slice"
         >
           <defs>
-            <linearGradient id="qbLowRibbon" x1="0%" y1="82%" x2="100%" y2="25%">
-              <stop offset="0%" stopColor="#4C1D95" stopOpacity="0.16" />
-              <stop offset="26%" stopColor="#4C1D95" stopOpacity="0.34" />
-              <stop offset="48%" stopColor="rgb(98, 51, 214)" stopOpacity="0.46" />
-              <stop offset="74%" stopColor="#3B0764" stopOpacity="0.3" />
-              <stop offset="100%" stopColor="#5B21B6" stopOpacity="0.06" />
+            <linearGradient id="qbLowWave" x1="0%" y1="85%" x2="100%" y2="55%">
+              <stop offset="0%" stopColor="#6929C4" stopOpacity="0.08" />
+              <stop offset="30%" stopColor="#6929C4" stopOpacity="0.2" />
+              <stop offset="55%" stopColor="#8538E8" stopOpacity="0.24" />
+              <stop offset="82%" stopColor="#6025C9" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#8538E8" stopOpacity="0.03" />
             </linearGradient>
-            <radialGradient id="qbSprinkleFade" cx="68%" cy="52%" r="52%">
-              <stop offset="35%" stopColor="#FFFFFF" stopOpacity="1" />
-              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-            </radialGradient>
-            <mask id="qbSprinkleMask">
-              <rect width="1440" height="820" fill="url(#qbSprinkleFade)" />
-            </mask>
           </defs>
-
-          <g mask="url(#qbSprinkleMask)">
-            {HALO_PARTICLES.map((p) => (
-              <rect
-                key={p.id}
-                x={p.x.toFixed(1)}
-                y={p.y.toFixed(1)}
-                width={p.len}
-                height={2.1}
-                rx={1.05}
-                fill="rgb(98, 51, 214)"
-                fillOpacity={p.fade.toFixed(2)}
-                transform={`rotate(${p.deg.toFixed(1)} ${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              />
-            ))}
-          </g>
 
           <g>
             {WAVE_INDICES.map((i) => {
               const t = (i / (WAVE_COUNT - 1)) * 2 - 1
-              const y0 = 710 + t * 115
-              const c1y = 485 + t * 120
-              const c2y = 695 + t * 48
-              const py = 635 - t * 4
-              const c3y = 575 - t * 56
-              const c4y = 335 - t * 115
-              const ey = 310 - t * 150
-              const edgeBoost = 0.45 + 0.55 * Math.abs(t)
+              const y0 = 755 + t * 52
+              const c1y = 635 + t * 58
+              const c2y = 775 + t * 26
+              const py = 738 - t * 3
+              const c3y = 701 - t * 32
+              const c4y = 590 - t * 56
+              const ey = 625 - t * 72
+              const edgeWeight = 0.55 + 0.45 * Math.abs(t)
 
               return (
                 <path
                   key={i}
-                  d={`M -50 ${y0.toFixed(1)} C 180 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 590 ${py.toFixed(1)} C 750 ${c3y.toFixed(1)}, 990 ${c4y.toFixed(1)}, 1490 ${ey.toFixed(1)}`}
+                  d={`M -50 ${y0.toFixed(1)} C 190 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 600 ${py.toFixed(1)} C 770 ${c3y.toFixed(1)}, 1010 ${c4y.toFixed(1)}, 1490 ${ey.toFixed(1)}`}
                   fill="none"
-                  stroke="url(#qbLowRibbon)"
-                  strokeOpacity={edgeBoost.toFixed(2)}
-                  strokeWidth="1.05"
+                  stroke="url(#qbLowWave)"
+                  strokeOpacity={edgeWeight.toFixed(2)}
+                  strokeWidth="0.95"
                 />
               )
             })}
