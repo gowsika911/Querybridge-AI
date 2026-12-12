@@ -77,7 +77,7 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Antigravity-Style Radial Particle Halo in rgb(121, 84, 214) */}
+      {/* Antigravity-Style Radial Particle Halo in rgb(98, 51, 214) */}
       <div className="login-ambient" aria-hidden="true">
         <svg
           className="login-halo-svg"
@@ -92,7 +92,7 @@ function LoginPage() {
               width={p.len}
               height={2.1}
               rx={1.05}
-              fill="rgb(121, 84, 214)"
+              fill="rgb(98, 51, 214)"
               fillOpacity={p.fade.toFixed(2)}
               transform={`rotate(${p.deg.toFixed(1)} ${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
             />
