@@ -10,16 +10,16 @@
   background: linear-gradient(180deg, #f6f4fc 0%, var(--qb-purple-tint) 100%);
 }
 
-/* Untouched 3D Purple Diamond / Crystal Background, Positioned Lower Below Header */
+/* Untouched 3D Purple Diamond / Crystal Background, Balanced Below Header */
 .qb-diamond-layer {
   position: absolute;
-  top: 72px;
+  top: 48px;
   right: -12px;
-  bottom: -96px;
+  bottom: -74px;
   left: -12px;
-  background: url("/assets/hero-bg.png") 78% 18% / cover no-repeat;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000000 96px);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000000 96px);
+  background: url("/assets/hero-bg.png") 78% 27% / cover no-repeat;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000000 84px);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000000 84px);
   pointer-events: none;
   z-index: 0;
   will-change: transform;
