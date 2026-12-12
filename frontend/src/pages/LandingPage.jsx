@@ -1,19 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, CreditCard, Home, LayoutGrid, Shield, User, X } from 'lucide-react'
+import { Check, CreditCard, Home, LayoutGrid, Shield, ShieldCheck, Sparkles, User, X } from 'lucide-react'
 import {
   DEPTS,
   DEPT_TABS,
   SECURITY_ZONES,
-  ZONES,
-  ZONE_PILLS,
   validateSqlStrict,
 } from '../data/landingData'
 import './LandingPage.css'
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', Icon: Home },
-  { id: 'flow', label: 'Use Cases', Icon: LayoutGrid },
+  { id: 'flow', label: 'Features', Icon: LayoutGrid },
   { id: 'security', label: 'Security', Icon: Shield },
   { id: 'pricing', label: 'Pricing', Icon: CreditCard },
 ]
@@ -21,14 +19,13 @@ const NAV_ITEMS = [
 export default function LandingPage() {
   const navigate = useNavigate()
   const [panel, setPanel] = useState('home')
-  const [zoneIdx, setZoneIdx] = useState(0)
   const [deptIdx, setDeptIdx] = useState(0)
   const [roleIdx, setRoleIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)
   const [sqlInput, setSqlInput] = useState(SECURITY_ZONES[0].sample)
   const [sqlResult, setSqlResult] = useState({
     ok: true,
-    msg: 'Ready — test any read-only or adversarial SQL query.',
+    msg: 'Ready — test any read-only SELECT statement or unsafe write query.',
   })
   const [billing, setBilling] = useState('m')
   const [pwaOpen, setPwaOpen] = useState(false)
@@ -77,15 +74,17 @@ export default function LandingPage() {
   const selectedRole = activeRoles[roleIdx] || activeRoles[0]
 
   return (
-    <div className="qb-shell">
+    <div className={`qb-shell ${panel !== 'home' ? 'is-subpanel' : ''}`}>
       {/* Gently floating 3D purple diamond/crystal background */}
       <div className="qb-diamond-layer" aria-hidden="true" />
 
       <header className="qb-topbar">
-        <button type="button" className="qb-brand-pill" onClick={() => setPanel('home')}>
-          <img src="/assets/logo.svg" alt="QueryBridge AI" />
-          <span>QueryBridge AI</span>
-        </button>
+        <div className="qb-topbar-left">
+          <button type="button" className="qb-brand-pill" onClick={() => setPanel('home')}>
+            <img src="/assets/logo.svg" alt="QueryBridge AI" />
+            <span>QueryBridge AI</span>
+          </button>
+        </div>
 
         <nav className="qb-top-nav" aria-label="Primary Navigation">
           {NAV_ITEMS.map(({ id, label, Icon }) => (
@@ -101,28 +100,23 @@ export default function LandingPage() {
           ))}
         </nav>
 
-        <div className="qb-actions-pill">
-          <button
-            type="button"
-            className="qb-btn qb-btn-ghost qb-hide-sm"
-            onClick={handleInstallApp}
-          >
-            Install App
-          </button>
-          <button
-            type="button"
-            className="qb-btn qb-btn-ghost qb-hide-sm"
-            onClick={() => goToAuth('login')}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            className="qb-btn qb-btn-primary"
-            onClick={() => goToAuth('register')}
-          >
-            Sign Up →
-          </button>
+        <div className="qb-topbar-right">
+          <div className="qb-actions-pill">
+            <button
+              type="button"
+              className="qb-btn qb-btn-ghost qb-hide-sm"
+              onClick={() => goToAuth('login')}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className="qb-btn qb-btn-light-cta"
+              onClick={() => goToAuth('register')}
+            >
+              Sign Up →
+            </button>
+          </div>
         </div>
       </header>
 
@@ -132,16 +126,16 @@ export default function LandingPage() {
             <div className="qb-home-wrap">
               <div className="qb-home-hero">
                 <div className="qb-badge">
-                  <span className="qb-badge-dot" />
-                  Zero Data Custody · Dual-DB + RAG
+                  <Sparkles size={12} />
+                  <span>AI Workspace · Databases &amp; Documents</span>
                 </div>
                 <h1 className="qb-hero-title">
                   Your Data.
                   <span>Instant Answers.</span>
                 </h1>
                 <p className="qb-hero-sub">
-                  Sign in to open your private workspace, connect your Supabase and read-only
-                  Postgres, and query tables or scanned PDFs safely.
+                  Connect your database and upload documents to ask questions in plain English —
+                  fast, cited, and read-only by design.
                 </p>
                 <div className="qb-hero-ctas">
                   <button
@@ -149,72 +143,40 @@ export default function LandingPage() {
                     className="qb-btn qb-btn-primary qb-btn-lg"
                     onClick={() => goToAuth('register')}
                   >
-                    Sign Up Free →
+                    Get Started Free →
                   </button>
                   <button
                     type="button"
                     className="qb-btn qb-btn-outline qb-btn-lg"
                     onClick={handleInstallApp}
                   >
-                    Install App (PWA)
+                    Install App
                   </button>
                 </div>
-              </div>
-
-              <div className="qb-home-footer-row">
-                <div className="qb-trust-strip">
-                  <div>
-                    <strong>4-Zone Isolation</strong>
-                    <span>RAM Vault + Tenant RLS</span>
-                  </div>
-                  <div>
-                    <strong>SELECT-Only</strong>
-                    <span>SQLGlot AST Guard</span>
-                  </div>
-                  <div>
-                    <strong>Standalone App</strong>
-                    <span>Desktop &amp; Mobile</span>
-                  </div>
-                </div>
-
-                <div className="qb-mini-arch">
-                  <div className="qb-mini-arch-top">
-                    <span>ARCHITECTURE INSPECTOR</span>
-                    <span style={{ color: 'var(--qb-emerald-mint)' }}>● ZERO DISK</span>
-                  </div>
-                  <div className="qb-zone-pills">
-                    {ZONE_PILLS.map((label, idx) => (
-                      <button
-                        key={label}
-                        type="button"
-                        className={`qb-z-pill ${zoneIdx === idx ? 'active' : ''}`}
-                        onClick={() => setZoneIdx(idx)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="qb-z-readout">{ZONES[zoneIdx]}</div>
-                </div>
+                <p className="qb-hero-footnote">
+                  Read-only SQL protection · Isolated workspaces · Desktop &amp; mobile web app
+                </p>
               </div>
             </div>
           </section>
         )}
 
         {panel === 'flow' && (
-          <section className="qb-panel" aria-label="Use Cases">
+          <section className="qb-panel" aria-label="Features">
             <div className="qb-panel-inner">
               <div className="qb-panel-head">
                 <div>
-                  <h2>One Workspace. Every Team.</h2>
-                  <p>Select a team and workflow to preview how SQL and document RAG work inside the app.</p>
+                  <h2>Built for How Teams Actually Work</h2>
+                  <p>
+                    Choose a team below to see how QueryBridge turns questions into cited answers.
+                  </p>
                 </div>
                 <button
                   type="button"
                   className="qb-btn qb-btn-primary"
                   onClick={() => goToAuth('register')}
                 >
-                  Enter Workspace →
+                  Open Workspace →
                 </button>
               </div>
 
@@ -249,28 +211,31 @@ export default function LandingPage() {
                   ))}
                 </div>
 
-                <div className="qb-console-card">
-                  <div className="qb-console-top">
-                    <span>LIVE PREVIEW · {selectedRole.t.toUpperCase()}</span>
+                <div className="qb-preview-card">
+                  <div className="qb-preview-top">
+                    <span>WORKFLOW PREVIEW · {selectedRole.t.toUpperCase()}</span>
                     <span className="qb-route-pill">{selectedRole.route}</span>
                   </div>
-                  <div className="qb-console-q">“{selectedRole.q}”</div>
-                  <div className="qb-console-sql">{selectedRole.sql}</div>
-                  <div className="qb-console-foot">
-                    <span>Source: {selectedRole.cite}</span>
+
+                  <div className="qb-preview-q-box">
+                    <span className="qb-preview-label">Sample Question</span>
+                    <div className="qb-preview-q">“{selectedRole.q}”</div>
+                  </div>
+
+                  <div className="qb-preview-sql-wrap">
+                    <span className="qb-preview-label">Verified Execution</span>
+                    <div className="qb-preview-sql">{selectedRole.sql}</div>
+                  </div>
+
+                  <div className="qb-preview-foot">
+                    <span className="qb-cite-tag">Source: {selectedRole.cite}</span>
                     <button
                       type="button"
-                      className="qb-btn qb-btn-outline"
-                      style={{
-                        height: 30,
-                        fontSize: 11.5,
-                        borderColor: 'rgba(196,181,253,0.4)',
-                        background: 'rgba(255,255,255,0.1)',
-                        color: '#fff',
-                      }}
+                      className="qb-btn qb-btn-primary"
+                      style={{ height: 34, fontSize: 12 }}
                       onClick={() => goToAuth('register')}
                     >
-                      Run in Workspace →
+                      Try in Workspace →
                     </button>
                   </div>
                 </div>
@@ -284,9 +249,16 @@ export default function LandingPage() {
             <div className="qb-panel-inner">
               <div className="qb-panel-head">
                 <div>
-                  <h2>Zero-Data-Custody Security</h2>
-                  <p>Click any zone to inspect isolation rules, or test live SQL validation below.</p>
+                  <h2>Enterprise Security Without Giving Up Control</h2>
+                  <p>
+                    Click any protection layer to inspect how credentials, files, and SQL queries
+                    stay safe.
+                  </p>
                 </div>
+                <span className="qb-sec-badge">
+                  <ShieldCheck size={14} />
+                  <span>Read-Only Verified</span>
+                </span>
               </div>
 
               <div className="qb-grid-4">
@@ -299,7 +271,7 @@ export default function LandingPage() {
                   >
                     <div className="qb-sec-top">
                       <span className="qb-sec-tag">{z.tag}</span>
-                      <span style={{ fontSize: 11, fontWeight: 700 }}>{z.meta}</span>
+                      <span className="qb-sec-meta">{z.meta}</span>
                     </div>
                     <h3>{z.title}</h3>
                     <p>{z.desc}</p>
@@ -307,50 +279,45 @@ export default function LandingPage() {
                 ))}
               </div>
 
-              <div className="qb-guard-bar">
-                <input
-                  className="qb-sql-inp"
-                  value={sqlInput}
-                  onChange={(e) => setSqlInput(e.target.value)}
-                  aria-label="Test SQL query"
-                />
-                <button
-                  type="button"
-                  className="qb-btn qb-btn-outline"
-                  style={{ height: 34, fontSize: 12 }}
-                  onClick={() =>
-                    runSqlTest('SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;')
-                  }
-                >
-                  Safe SELECT
-                </button>
-                <button
-                  type="button"
-                  className="qb-btn qb-btn-outline"
-                  style={{ height: 34, fontSize: 12 }}
-                  onClick={() => runSqlTest('DROP TABLE qb_users;')}
-                >
-                  Unsafe DROP
-                </button>
-                <button
-                  type="button"
-                  className="qb-btn qb-btn-primary"
-                  style={{ height: 34, fontSize: 12 }}
-                  onClick={() => runSqlTest()}
-                >
-                  Verify SQL
-                </button>
-                <span
-                  style={{
-                    width: '100%',
-                    fontFamily: 'var(--qb-mono)',
-                    fontSize: 12,
-                    color: sqlResult.ok ? 'var(--qb-emerald-mint)' : 'var(--qb-rose-border)',
-                  }}
-                >
+              <div className="qb-guard-card">
+                <div className="qb-guard-row">
+                  <input
+                    className="qb-sql-inp"
+                    value={sqlInput}
+                    onChange={(e) => setSqlInput(e.target.value)}
+                    aria-label="Test SQL query"
+                  />
+                  <button
+                    type="button"
+                    className="qb-btn qb-btn-outline"
+                    style={{ height: 36, fontSize: 12 }}
+                    onClick={() =>
+                      runSqlTest('SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;')
+                    }
+                  >
+                    Test Safe Query
+                  </button>
+                  <button
+                    type="button"
+                    className="qb-btn qb-btn-outline"
+                    style={{ height: 36, fontSize: 12 }}
+                    onClick={() => runSqlTest('DROP TABLE qb_users;')}
+                  >
+                    Test Unsafe Query
+                  </button>
+                  <button
+                    type="button"
+                    className="qb-btn qb-btn-primary"
+                    style={{ height: 36, fontSize: 12 }}
+                    onClick={() => runSqlTest()}
+                  >
+                    Validate Query
+                  </button>
+                </div>
+                <div className={`qb-guard-status ${sqlResult.ok ? 'ok' : 'err'}`}>
                   {sqlResult.ok ? '● ' : '✕ '}
                   {sqlResult.msg}
-                </span>
+                </div>
               </div>
             </div>
           </section>
@@ -361,8 +328,8 @@ export default function LandingPage() {
             <div className="qb-panel-inner">
               <div className="qb-panel-head">
                 <div>
-                  <h2>Simple, Transparent Pricing</h2>
-                  <p>Standalone Desktop &amp; Mobile Web App included on every plan.</p>
+                  <h2>Simple Plans That Scale With Your Team</h2>
+                  <p>Desktop and mobile web app access included across every workspace plan.</p>
                 </div>
                 <div className="qb-chips">
                   <button
@@ -377,7 +344,7 @@ export default function LandingPage() {
                     className={`qb-chip ${billing === 'y' ? 'active' : ''}`}
                     onClick={() => setBilling('y')}
                   >
-                    Yearly (-20%)
+                    Yearly · Save 20%
                   </button>
                 </div>
               </div>
@@ -387,21 +354,22 @@ export default function LandingPage() {
                   <div>
                     <span className="qb-card-k">STARTER</span>
                     <div className="qb-price-val">
-                      $0{' '}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--qb-ink-3)' }}>
-                        / mo
-                      </span>
+                      $0 <span className="qb-price-unit">/ month</span>
                     </div>
+                    <p className="qb-price-desc">
+                      Ideal for solo builders testing private database &amp; document chat.
+                    </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> 1 Multi-Tenant Workspace
+                        <Check size={14} color="var(--qb-purple-2)" /> 1 Private Team Workspace
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> Your Own Supabase &amp; LLM
-                        Key
+                        <Check size={14} color="var(--qb-purple-2)" /> Bring Your Own Database &amp;
+                        API Key
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> Standalone PWA App
+                        <Check size={14} color="var(--qb-purple-2)" /> Installable Desktop &amp;
+                        Mobile App
                       </li>
                     </ul>
                   </div>
@@ -417,37 +385,39 @@ export default function LandingPage() {
 
                 <div className="qb-price-card pro">
                   <div>
-                    <span className="qb-card-k" style={{ color: 'var(--qb-purple-soft)' }}>
-                      PRO WORKSPACE
-                    </span>
+                    <div className="qb-price-head-row">
+                      <span className="qb-card-k">PRO WORKSPACE</span>
+                      <span className="qb-popular-pill">Recommended</span>
+                    </div>
                     <div className="qb-price-val">
                       {billing === 'y' ? '$23' : '$29'}{' '}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: '#ddd6fe' }}>
-                        / seat
-                      </span>
+                      <span className="qb-price-unit">/ seat / month</span>
                     </div>
+                    <p className="qb-price-desc">
+                      For growing teams connecting live databases, spreadsheets, and scanned PDFs.
+                    </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple-soft)" /> Live Read-Only Postgres +
-                        Supabase
+                        <Check size={14} color="var(--qb-purple-2)" /> Live Read-Only Postgres +
+                        Document Sync
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-soft)" /> RapidOCR + Cross-Device
-                        Folders
+                        <Check size={14} color="var(--qb-purple-2)" /> Scanned PDF OCR &amp; Shared
+                        Output Folders
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-soft)" /> Event &amp; SQL Audit
-                        Telemetry
+                        <Check size={14} color="var(--qb-purple-2)" /> Full Query History &amp;
+                        Activity Dashboard
                       </li>
                     </ul>
                   </div>
                   <button
                     type="button"
-                    className="qb-btn"
-                    style={{ width: '100%', background: '#ffffff', color: 'var(--qb-purple-deep)' }}
+                    className="qb-btn qb-btn-primary"
+                    style={{ width: '100%' }}
                     onClick={() => goToAuth('register')}
                   >
-                    Sign Up Pro →
+                    Get Started Pro →
                   </button>
                 </div>
 
@@ -455,16 +425,21 @@ export default function LandingPage() {
                   <div>
                     <span className="qb-card-k">ENTERPRISE</span>
                     <div className="qb-price-val">Custom</div>
+                    <p className="qb-price-desc">
+                      Tailored deployment with custom security reviews and dedicated support.
+                    </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> SSO / SAML &amp; Custom RBAC
+                        <Check size={14} color="var(--qb-purple-2)" /> SSO / SAML &amp; Role-Based
+                        Access Control
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> Dedicated Private VPC &amp;
-                        Ollama
+                        <Check size={14} color="var(--qb-purple-2)" /> Private Cloud VPC &amp;
+                        Custom Model Routing
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple-2)" /> 99.99% Uptime SLA
+                        <Check size={14} color="var(--qb-purple-2)" /> Dedicated Onboarding &amp;
+                        99.99% Uptime SLA
                       </li>
                     </ul>
                   </div>
@@ -502,12 +477,17 @@ export default function LandingPage() {
       </nav>
 
       {pwaOpen && (
-        <div className="qb-modal-bg" role="dialog" aria-modal="true" aria-label="Install QueryBridge App">
+        <div
+          className="qb-modal-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Install QueryBridge App"
+        >
           <div className="qb-dialog">
             <div className="qb-dialog-banner">
               <div>
                 <h3>Install QueryBridge App</h3>
-                <p>Standalone workspace · Zero website pages</p>
+                <p>Dedicated workspace on Desktop &amp; Mobile</p>
               </div>
               <button
                 type="button"
@@ -521,8 +501,8 @@ export default function LandingPage() {
             </div>
             <div className="qb-dialog-body">
               <p style={{ fontSize: 13, color: 'var(--qb-ink-2)', margin: '0 0 14px' }}>
-                Installs only the dedicated <strong>QueryBridge App</strong> on Desktop &amp;
-                Mobile — zero website pages included.
+                Install <strong>QueryBridge AI</strong> directly on your desktop or phone for
+                one-click access to your workspace.
               </p>
               <div style={{ display: 'flex', gap: 10 }}>
                 <button
@@ -534,7 +514,7 @@ export default function LandingPage() {
                     goToAuth('login')
                   }}
                 >
-                  Launch App →
+                  Open Workspace →
                 </button>
                 <button
                   type="button"

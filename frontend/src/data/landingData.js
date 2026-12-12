@@ -1,17 +1,8 @@
-export const ZONES = [
-  'Zone 0 (RAM): Fernet-encrypted DB URIs & BYOK key (30m TTL) · Wiped on /disconnect.',
-  'Zone 1 (App DB): Neon Postgres + company_id RLS · Syncs chats & Output Folders.',
-  'Zone 2 (Your Supabase): 384d FastEmbed + RapidOCR vectors stored solely in your DB.',
-  'Zone 3 (Live RO DB): qb_readonly + SQLGlot SELECT LIMIT 50 + RAM PII masking.',
-]
-
-export const ZONE_PILLS = ['Z0 RAM', 'Z1 RLS', 'Z2 BYOS', 'Z3 SQL']
-
 export const DEPT_TABS = [
   'Finance & Ops',
   'Engineering',
   'Legal & HR',
-  'Sales & Product',
+  'Sales & Growth',
   'Research',
 ]
 
@@ -19,177 +10,177 @@ export const DEPTS = [
   [
     {
       k: 'FN',
-      t: 'CFO & Treasury',
-      d: 'Compare Q4 SQL margin against board deck PDFs.',
-      route: 'HYBRID',
-      q: 'Compare Q4 regional margin in Postgres vs Q4_Board_Deck.pdf',
+      t: 'Revenue & Margin Insights',
+      d: 'Compare live sales tables alongside board presentation PDFs.',
+      route: 'SQL + Docs',
+      q: 'Compare Q4 regional margin in our database against the Q4 board deck.',
       sql: 'SELECT region, SUM(margin) FROM sales_q4 GROUP BY region LIMIT 50;',
-      cite: 'Q4_Board_Deck.pdf · p.4',
+      cite: 'Q4_Board_Deck.pdf · Page 4',
     },
     {
       k: 'AU',
-      t: 'Tax & Cost Audit',
-      d: 'Reconcile vendor GST clauses and cost sheets.',
-      route: 'VECTOR + SQL',
-      q: 'Match GST clauses in vendor MSAs with invoice_ledger.xlsx',
+      t: 'Invoice & Cost Audit',
+      d: 'Cross-check vendor contract clauses against invoice spreadsheets.',
+      route: 'Docs + Sheets',
+      q: 'Match payment terms in vendor agreements with invoice_ledger.xlsx.',
       sql: 'SELECT vendor_id, SUM(tax_amt) FROM invoice_ledger GROUP BY vendor_id LIMIT 50;',
-      cite: 'Vendor_MSA_2026.pdf · p.7',
+      cite: 'Vendor_Agreement_2026.pdf · Page 7',
     },
     {
       k: 'OP',
-      t: 'Supply & Ops',
-      d: 'Spot SKUs below 14-day safety stock live.',
-      route: 'SQL',
-      q: 'List warehouse SKUs with stock below 14-day threshold',
+      t: 'Inventory Health Check',
+      d: 'Spot low-stock items across warehouses before shortages hit.',
+      route: 'Live Database',
+      q: 'List warehouse products below our 14-day safety stock threshold.',
       sql: 'SELECT sku, stock_days FROM inventory WHERE stock_days < 14 LIMIT 50;',
-      cite: 'Zone 3 · Live RO Postgres',
+      cite: 'Read-Only Warehouse DB',
     },
   ],
   [
     {
       k: 'DB',
-      t: 'SQL DBA',
-      d: 'Inspect pruned schemas & SELECT-only queries.',
-      route: 'SQL',
-      q: 'Show top 10 largest operational tables and row counts',
+      t: 'Database Overview',
+      d: 'Inspect table sizes and query metrics without write permissions.',
+      route: 'Read-Only SQL',
+      q: 'Show the top 10 largest operational tables and current row counts.',
       sql: 'SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY n_live_tup DESC LIMIT 50;',
-      cite: 'Zone 3 · qb_readonly',
+      cite: 'Read-Only Connection',
     },
     {
       k: 'DE',
-      t: 'Data Engineer',
-      d: 'Audit pgvector chunk counts & latency logs.',
-      route: 'VECTOR',
-      q: 'Check indexed chunk counts across uploaded technical specs',
-      sql: 'SELECT filename, COUNT(*) AS chunks FROM qb_chunks GROUP BY filename LIMIT 50;',
-      cite: 'Zone 2 · User Supabase',
+      t: 'Document Index Health',
+      d: 'Verify uploaded technical files are indexed and ready for search.',
+      route: 'Vector Search',
+      q: 'Check indexed section counts across uploaded engineering specs.',
+      sql: 'SELECT filename, COUNT(*) AS sections FROM qb_chunks GROUP BY filename LIMIT 50;',
+      cite: 'Workspace Document Store',
     },
     {
       k: 'SC',
-      t: 'Security Architect',
-      d: 'Verify zero unredacted URIs & AST guardrails.',
-      route: 'AUDIT',
-      q: 'Summarize blocked SQL attempts across tenant workspaces',
+      t: 'Query Activity Audit',
+      d: 'Review blocked write attempts and response times in one view.',
+      route: 'Audit Trail',
+      q: 'Summarize blocked SQL statements across team workspaces this week.',
       sql: 'SELECT event_type, status, latency_ms FROM qb_audit_events LIMIT 50;',
-      cite: 'Zone 1 · Neon RLS',
+      cite: 'Workspace Activity Log',
     },
   ],
   [
     {
       k: 'GC',
-      t: 'General Counsel',
-      d: 'Search scanned MSAs via RapidOCR citations.',
-      route: 'VECTOR',
-      q: 'Extract termination & indemnity notice windows across vendor PDFs',
-      sql: '-- Hybrid RRF Vector + TSVector Match (RapidOCR 200 DPI)',
-      cite: 'MSA_Apex.pdf · p.11',
+      t: 'Contract Clause Lookup',
+      d: 'Search scanned PDFs and pull exact termination or renewal terms.',
+      route: 'OCR + Citations',
+      q: 'Extract notice periods and renewal clauses across all vendor contracts.',
+      sql: '-- Semantic + keyword search across scanned PDF pages',
+      cite: 'MSA_Apex.pdf · Page 11',
     },
     {
       k: 'PR',
-      t: 'Privacy Officer',
-      d: 'Verify PII masking before external LLM prompts.',
-      route: 'GUARD',
-      q: 'Confirm Phone, Email & PAN tags are scrubbed in RAM before LLM',
-      sql: '-- RAM Reversible PII Map: <PHONE_1>, <EMAIL_1>, <PAN_1>',
-      cite: 'Zone 0 · Ephemeral RAM',
+      t: 'Privacy & PII Screening',
+      d: 'Mask phone numbers, emails, and IDs before AI processing runs.',
+      route: 'Privacy Guard',
+      q: 'Verify customer emails and phone numbers are masked before prompts.',
+      sql: '-- Sensitive fields masked automatically: [EMAIL_1], [PHONE_1]',
+      cite: 'Session Privacy Filter',
     },
     {
       k: 'HR',
-      t: 'HR Director',
-      d: 'Query attrition CSVs alongside policy handbooks.',
-      route: 'HYBRID',
-      q: 'Compare Q3 attrition by department against remote policy PDF',
-      sql: 'SELECT dept, ROUND(AVG(tenure_mo),1) FROM hr_roster GROUP BY dept LIMIT 50;',
-      cite: 'HR_Handbook_2026.pdf · p.3',
+      t: 'People & Policy Insights',
+      d: 'Combine team roster spreadsheets with company policy handbooks.',
+      route: 'SQL + Docs',
+      q: 'Compare department tenure averages alongside our remote work policy.',
+      sql: 'SELECT dept, ROUND(AVG(tenure_mo), 1) FROM hr_roster GROUP BY dept LIMIT 50;',
+      cite: 'Employee_Handbook.pdf · Page 3',
     },
   ],
   [
     {
       k: 'SL',
-      t: 'VP Sales & RevOps',
-      d: 'Rank stalled deals with one-click .xlsx export.',
-      route: 'SQL',
-      q: 'Show enterprise deals stalled over 21 days by owner',
+      t: 'Pipeline & Deal Tracking',
+      d: 'Flag stalled enterprise deals and export clean Excel summaries.',
+      route: 'Live Database',
+      q: 'Show active deals waiting over 21 days grouped by account owner.',
       sql: 'SELECT owner, COUNT(*) AS stalled FROM crm_deals WHERE age_days > 21 GROUP BY owner LIMIT 50;',
-      cite: 'Export ready: .xlsx',
+      cite: 'Export ready · Excel (.xlsx)',
     },
     {
       k: 'PM',
-      t: 'Product Manager',
-      d: 'Cluster top requests from feedback CSVs.',
-      route: 'HYBRID',
-      q: 'Group top 50 user feature requests by enterprise tier',
-      sql: 'SELECT theme, COUNT(*) AS votes FROM user_feedback GROUP BY theme LIMIT 50;',
-      cite: 'Q4_Interviews.docx · p.2',
+      t: 'Customer Feedback Themes',
+      d: 'Cluster top product requests from interview notes and CSV exports.',
+      route: 'Docs + Sheets',
+      q: 'Group top user feature requests from Q4 customer interviews.',
+      sql: 'SELECT theme, COUNT(*) AS requests FROM user_feedback GROUP BY theme LIMIT 50;',
+      cite: 'Q4_Interviews.docx · Page 2',
     },
     {
       k: 'FD',
-      t: 'Startup Founder',
-      d: 'Weekly MRR, churn & cash pulse in one thread.',
-      route: 'SQL',
-      q: 'Give weekly net MRR expansion vs churned accounts',
+      t: 'Weekly Growth Pulse',
+      d: 'Track net revenue growth and retention metrics in a single chat.',
+      route: 'Read-Only SQL',
+      q: 'Compare weekly net revenue expansion versus churned accounts.',
       sql: 'SELECT week, net_mrr, churn_pct FROM saas_kpis ORDER BY week DESC LIMIT 50;',
-      cite: 'Zone 3 · Read-Only',
+      cite: 'Read-Only Analytics DB',
     },
   ],
   [
     {
       k: 'CL',
-      t: 'Clinical Ops',
-      d: 'Match trial cohorts with protocol PDF criteria.',
-      route: 'HYBRID',
-      q: 'Check cohort eligibility vs inclusion criteria in protocol_v4.pdf',
+      t: 'Study Cohort Matching',
+      d: 'Compare trial eligibility tables directly against study protocols.',
+      route: 'SQL + Docs',
+      q: 'Check cohort counts against inclusion criteria in protocol_v4.pdf.',
       sql: 'SELECT cohort_id, eligible_count FROM trial_results LIMIT 50;',
-      cite: 'protocol_v4.pdf · p.6',
+      cite: 'protocol_v4.pdf · Page 6',
     },
     {
       k: 'RS',
-      t: 'Researcher',
-      d: 'Synthesize findings across uploaded papers.',
-      route: 'VECTOR',
-      q: 'Compare benchmark accuracy metrics across 12 uploaded papers',
-      sql: '-- Hybrid RRF Vector Retrieval (BAAI/bge-small-en-v1.5)',
-      cite: 'Paper_04.pdf · p.8',
+      t: 'Literature Synthesis',
+      d: 'Compare methods and benchmark results across uploaded research PDFs.',
+      route: 'Document AI',
+      q: 'Summarize accuracy benchmarks reported across our uploaded papers.',
+      sql: '-- Multi-document comparison with page-level citations',
+      cite: 'Research_Paper_04.pdf · Page 8',
     },
     {
       k: 'EN',
-      t: 'Grid Analyst',
-      d: 'Correlate hourly telemetry with outage logs.',
-      route: 'HYBRID',
-      q: 'Correlate peak substation load with October outage report PDF',
+      t: 'Operations Telemetry',
+      d: 'Correlate hourly sensor readings with maintenance & incident reports.',
+      route: 'SQL + Docs',
+      q: 'Match peak substation loads against October maintenance reports.',
       sql: 'SELECT substation, MAX(load_mw) FROM grid_telemetry GROUP BY substation LIMIT 50;',
-      cite: 'Outage_Oct.pdf · p.2',
+      cite: 'Maintenance_Oct.pdf · Page 2',
     },
   ],
 ]
 
 export const SECURITY_ZONES = [
   {
-    tag: 'ZONE 0',
-    meta: '0 B Disk',
-    title: 'RAM Fernet Vault',
-    desc: 'DB URIs & BYOK keys stay in ephemeral Python RAM; wiped on disconnect.',
+    tag: '01 · EPHEMERAL',
+    meta: 'No Disk Storage',
+    title: 'Memory-Only Credentials',
+    desc: 'Database links and API keys stay encrypted in active session memory and clear on disconnect.',
     sample: 'SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;',
   },
   {
-    tag: 'ZONE 1',
-    meta: 'RLS',
-    title: 'Tenant Isolation',
-    desc: 'Argon2id auth, chat threads & folders scoped strictly by company ID.',
+    tag: '02 · ISOLATED',
+    meta: 'Per Workspace',
+    title: 'Multi-Tenant Boundaries',
+    desc: 'Every team workspace enforces strict company-level isolation for chats, history, and folders.',
     sample: 'SELECT * FROM qb_users;',
   },
   {
-    tag: 'ZONE 2',
-    meta: 'BYOS',
-    title: 'User Supabase',
-    desc: 'FastEmbed 384d vectors & Excel tables store solely inside your Supabase.',
+    tag: '03 · PRIVATE',
+    meta: 'Your Storage',
+    title: 'Customer-Owned Vectors',
+    desc: 'Uploaded spreadsheets and PDFs are indexed inside your own database rather than shared pools.',
     sample: 'SELECT filename, COUNT(*) FROM qb_chunks GROUP BY filename;',
   },
   {
-    tag: 'ZONE 3',
-    meta: 'AST',
-    title: 'SQLGlot + PII',
-    desc: 'Enforces SELECT LIMIT 50 and masks Phone, Email & PAN before LLM.',
+    tag: '04 · PROTECTED',
+    meta: 'Read-Only + Masking',
+    title: 'Strict Query Guardrail',
+    desc: 'Every generated SQL query is validated as SELECT-only and personal fields are masked before AI calls.',
     sample: 'DROP TABLE qb_users;',
   },
 ]
@@ -201,24 +192,24 @@ export function validateSqlStrict(rawSql) {
     .trim()
 
   if (!stripped) {
-    return { ok: false, msg: 'REJECTED · Empty SQL statement.' }
+    return { ok: false, msg: 'Rejected — please enter a SQL query to test.' }
   }
 
   const normalized = stripped.replace(/;\s*$/, '')
   if (!normalized || normalized.includes(';')) {
-    return { ok: false, msg: 'BLOCKED · Stacked multi-statement SQL rejected.' }
+    return { ok: false, msg: 'Blocked — multi-statement SQL chains are not allowed.' }
   }
 
   const forbidden = /\b(DROP|DELETE|UPDATE|INSERT|ALTER|TRUNCATE|GRANT|REVOKE|COPY|CREATE|REPLACE|EXEC|EXECUTE|CALL|INTO\s+OUTFILE|PG_SLEEP|DBLINK)\b/i
   const sysTables = /\b(qb_users|qb_companies|qb_chat_sessions|qb_chats|qb_user_artifacts|qb_audit_events|pg_shadow|pg_authid|pg_roles)\b/i
 
   if (forbidden.test(normalized) || sysTables.test(normalized)) {
-    return { ok: false, msg: 'BLOCKED · Mutating SQL or restricted system table rejected.' }
+    return { ok: false, msg: 'Blocked — write operations and protected system tables are rejected.' }
   }
 
   if (!/^\s*(SELECT|WITH)\b/i.test(normalized)) {
-    return { ok: false, msg: 'REJECTED · Only read-only SELECT queries are permitted.' }
+    return { ok: false, msg: 'Rejected — only read-only SELECT queries are permitted.' }
   }
 
-  return { ok: true, msg: 'ALLOWED · Validated read-only SELECT (LIMIT 50 enforced).' }
+  return { ok: true, msg: 'Allowed — verified read-only SELECT query (50-row safety limit applied).' }
 }
