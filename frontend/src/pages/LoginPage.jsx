@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Eye, EyeOff } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Database, Eye, EyeOff, MessageSquare } from 'lucide-react'
 import api from '../services/api'
 import './LoginPage.css'
 
@@ -23,6 +23,7 @@ function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  const [forgotOpen, setForgotOpen] = useState(false)
   const [loading, setLoading] = useState(false)
 
   async function handleSubmit(e) {
@@ -75,11 +76,11 @@ function LoginPage() {
         >
           <defs>
             <linearGradient id="qbLowWave" x1="0%" y1="85%" x2="100%" y2="55%">
-              <stop offset="0%" stopColor="#6929C4" stopOpacity="0.08" />
-              <stop offset="30%" stopColor="#6929C4" stopOpacity="0.2" />
-              <stop offset="55%" stopColor="#8538E8" stopOpacity="0.24" />
-              <stop offset="82%" stopColor="#6025C9" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#8538E8" stopOpacity="0.03" />
+              <stop offset="0%" stopColor="#6929C4" stopOpacity="0.06" />
+              <stop offset="30%" stopColor="#6929C4" stopOpacity="0.15" />
+              <stop offset="55%" stopColor="#8538E8" stopOpacity="0.18" />
+              <stop offset="82%" stopColor="#6025C9" stopOpacity="0.1" />
+              <stop offset="100%" stopColor="#8538E8" stopOpacity="0.02" />
             </linearGradient>
           </defs>
 
@@ -176,11 +177,20 @@ function LoginPage() {
           </p>
 
           <div className="login-flow-pills" aria-label="Query workflow">
-            <span className="login-step-pill">Question</span>
+            <span className="login-step-pill">
+              <MessageSquare size={12} />
+              <span>Question</span>
+            </span>
             <ArrowRight size={13} className="login-step-arrow" />
-            <span className="login-step-pill">SQL</span>
+            <span className="login-step-pill">
+              <Database size={12} />
+              <span>SQL</span>
+            </span>
             <ArrowRight size={13} className="login-step-arrow" />
-            <span className="login-step-pill">Result</span>
+            <span className="login-step-pill">
+              <CheckCircle2 size={12} />
+              <span>Result</span>
+            </span>
           </div>
         </section>
 
@@ -196,7 +206,11 @@ function LoginPage() {
                   : 'Use your work email to get started.'}
               </p>
 
-              <form onSubmit={handleSubmit} className="login-form">
+              <form
+                onSubmit={handleSubmit}
+                className="login-form"
+                autoComplete={isLogin ? 'on' : 'off'}
+              >
                 {!isLogin && (
                   <div className="login-field">
                     <label htmlFor="auth-name">Full name</label>
@@ -204,6 +218,7 @@ function LoginPage() {
                       id="auth-name"
                       type="text"
                       placeholder="Your name"
+                      autoComplete="name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       required
@@ -217,6 +232,7 @@ function LoginPage() {
                     id="auth-email"
                     type="email"
                     placeholder="you@company.com"
+                    autoComplete={isLogin ? 'email' : 'off'}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
@@ -224,12 +240,24 @@ function LoginPage() {
                 </div>
 
                 <div className="login-field">
-                  <label htmlFor="auth-password">Password</label>
+                  <div className="login-field-head">
+                    <label htmlFor="auth-password">Password</label>
+                    {isLogin && (
+                      <button
+                        type="button"
+                        className="login-forgot"
+                        onClick={() => setForgotOpen((v) => !v)}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
                   <div className="login-password-wrap">
                     <input
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
-                      placeholder={isLogin ? 'Enter your password' : 'Create a password'}
+                      placeholder={isLogin ? 'Enter your password' : 'Create a password (min 6 chars)'}
+                      autoComplete={isLogin ? 'current-password' : 'new-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
@@ -246,10 +274,23 @@ function LoginPage() {
                   </div>
                 </div>
 
+                {isLogin && forgotOpen && (
+                  <div className="login-reset-note">
+                    Password resets are managed by your workspace admin. Sign in with your registered
+                    email or create a fresh workspace account.
+                  </div>
+                )}
+
                 {errorMsg && <div className="login-error">{errorMsg}</div>}
 
                 <button type="submit" className="login-submit-btn" disabled={loading}>
-                  {loading ? 'Authenticating...' : isLogin ? 'Sign in' : 'Create account'}
+                  {loading
+                    ? isLogin
+                      ? 'Signing in...'
+                      : 'Creating account...'
+                    : isLogin
+                      ? 'Sign in'
+                      : 'Create account'}
                 </button>
               </form>
 

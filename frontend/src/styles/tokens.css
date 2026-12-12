@@ -7,16 +7,16 @@
 
 :root {
   /* Brand & Surface Colors (60% Base) */
-  --qb-bg: #EFEAFF;
-  --qb-bg-soft: #F6F4FC;
-  --qb-surface: rgba(255, 255, 255, 0.86);
+  --qb-bg: #EEE7FF;
+  --qb-bg-soft: #F8F6FF;
+  --qb-surface: rgba(255, 255, 255, 0.88);
   --qb-surface-solid: #FFFFFF;
-  --qb-surface-muted: #F8F6FF;
+  --qb-surface-muted: #F3EDFC;
 
   /* Purple Palette (30% Brand) */
-  --qb-purple: #5B21B6;
-  --qb-purple-2: #7C3AED;
-  --qb-purple-3: #6D28D9;
+  --qb-purple: #6929C4;
+  --qb-purple-2: #8538E8;
+  --qb-purple-3: #6025C9;
   --qb-purple-silk: rgb(121, 84, 214);
   --qb-purple-accent: #9333EA;
   --qb-purple-light: #A78BFA;
@@ -27,7 +27,7 @@
   --qb-purple-ink: #090316;
 
   /* Text Ink Scale (Obsidian High Contrast) */
-  --qb-ink: #130A29;
+  --qb-ink: #171329;
   --qb-ink-2: #433960;
   --qb-ink-3: #6B6188;
 
