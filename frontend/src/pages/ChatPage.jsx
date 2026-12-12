@@ -29,9 +29,11 @@ export default function ChatPage() {
   const fileInputRef = useRef(null)
   const {
     connected,
+    hasSupabase,
     lockedThread,
     messages,
     userEmail,
+    setSupabaseGateOpen,
     sendQuestion,
     uploadFile,
     saveArtifact,
@@ -64,12 +66,22 @@ export default function ChatPage() {
     }
   }
 
+  function handleTriggerUpload() {
+    if (!hasSupabase) {
+      setPlusOpen(false)
+      setSupabaseGateOpen(true)
+      return
+    }
+    fileInputRef.current?.click()
+  }
+
   async function handleFileSelect(e) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
-    await uploadFile(file, 'confidential')
+    const ok = await uploadFile(file, 'confidential')
     setPlusOpen(false)
-    navigate('/files')
+    if (ok) navigate('/files')
   }
 
   const composerNode = (
@@ -80,7 +92,7 @@ export default function ChatPage() {
           <button
             type="button"
             className="chat-plus-item"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleTriggerUpload}
           >
             <span className="chat-plus-ico">
               <FileText size={15} />
@@ -93,7 +105,7 @@ export default function ChatPage() {
           <button
             type="button"
             className="chat-plus-item"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleTriggerUpload}
           >
             <span className="chat-plus-ico">
               <FileSpreadsheet size={15} />
@@ -167,7 +179,7 @@ export default function ChatPage() {
             <button
               type="button"
               className="chat-attach-btn"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={handleTriggerUpload}
               disabled={isLocked}
             >
               <Paperclip size={13} />

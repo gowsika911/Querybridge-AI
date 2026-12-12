@@ -8,11 +8,21 @@ import './WorkspaceViews.css'
 export default function FileManager() {
   const navigate = useNavigate()
   const fileRef = useRef(null)
-  const { artifacts, documents, uploadFile, openThread } = useWorkspace()
+  const { artifacts, documents, connected, hasSupabase, setSupabaseGateOpen, uploadFile, openThread } =
+    useWorkspace()
   const [scope, setScope] = useState('confidential')
+
+  function handleSelectUpload() {
+    if (!hasSupabase) {
+      setSupabaseGateOpen(true)
+      return
+    }
+    fileRef.current?.click()
+  }
 
   async function handleUpload(e) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     await uploadFile(file, scope)
   }
@@ -60,16 +70,20 @@ export default function FileManager() {
               </span>
               <div>
                 <h3>Upload PDFs, Scanned Docs, Word, or Spreadsheets</h3>
-                <p>Supports PDF, DOCX, XLSX, CSV, and images — searchable with citations in chat.</p>
+                <p>
+                  {connected && !hasSupabase
+                    ? 'You connected a Data DB only. Create & connect an empty Supabase to store uploaded files.'
+                    : 'Supports PDF, DOCX, XLSX, CSV, and images — stored inside your private Supabase.'}
+                </p>
               </div>
             </div>
             <button
               type="button"
               className="wv-primary-btn"
-              onClick={() => fileRef.current?.click()}
+              onClick={handleSelectUpload}
             >
               <Upload size={14} />
-              <span>Upload Files</span>
+              <span>{hasSupabase ? 'Upload Files' : 'Connect Empty Supabase'}</span>
             </button>
           </div>
 

@@ -1,6 +1,17 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Check, Database, Eye, EyeOff, KeyRound, Layers, ShieldCheck } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  ArrowLeft,
+  Check,
+  Database,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileUp,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext'
 import api from '../services/api'
 import './SetupPage.css'
@@ -10,6 +21,8 @@ const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
 
 function SetupPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const needsSupabase = searchParams.get('focus') === 'supabase'
   const { connectSession, dbUri: savedDbUri, liveDbUri: savedLiveUri, provider: savedProv } =
     useWorkspace()
 
@@ -24,34 +37,40 @@ function SetupPage() {
 
   async function handleConnect(e) {
     e.preventDefault()
+    if (!dbUri.trim() && !liveDbUri.trim()) {
+      setError('Connect at least one database (Empty Supabase or Existing Data DB), or try Demo Workspace.')
+      return
+    }
     setLoading(true)
     setError('')
     setConnection(null)
 
     try {
       const response = await api.post('/api/connect-supabase', {
-        db_uri: dbUri,
-        live_db_uri: liveDbUri || null,
+        db_uri: dbUri.trim() || null,
+        live_db_uri: liveDbUri.trim() || null,
         llm_provider: provider,
         api_key: apiKey || null,
       })
 
       setConnection(response.data)
       connectSession({
-        nextDbUri: dbUri,
-        nextLiveDbUri: liveDbUri,
+        nextDbUri: dbUri.trim(),
+        nextLiveDbUri: liveDbUri.trim(),
         nextProvider: provider,
         nextApiKey: apiKey,
+        demoMode: false,
       })
       navigate('/chat')
     } catch (err) {
       // Allow previewing the workspace smoothly if local FastAPI server isn't running
       if (!err.response) {
         connectSession({
-          nextDbUri: dbUri || 'postgresql://postgres:demo@pooler.supabase.com:5432/postgres',
-          nextLiveDbUri: liveDbUri,
+          nextDbUri: dbUri.trim(),
+          nextLiveDbUri: liveDbUri.trim(),
           nextProvider: provider,
           nextApiKey: apiKey,
+          demoMode: false,
         })
         navigate('/chat')
         return
@@ -69,6 +88,7 @@ function SetupPage() {
       nextLiveDbUri: '',
       nextProvider: provider,
       nextApiKey: '',
+      demoMode: true,
     })
     navigate('/chat')
   }
@@ -134,7 +154,7 @@ function SetupPage() {
         <section className="setup-info">
           <div className="setup-eyebrow">
             <span className="setup-eyebrow-dot" aria-hidden="true" />
-            <span>STEP 02 · WORKSPACE CONFIGURATION</span>
+            <span>STEP 02 · WORKSPACE ACCESS</span>
           </div>
 
           <h1>
@@ -144,64 +164,67 @@ function SetupPage() {
           </h1>
 
           <p className="setup-lead">
-            Link your database and document vector store securely. Credentials stay encrypted in
-            active session memory and never touch disk.
+            Link an empty Supabase to store uploaded files, your existing Read-Only DB to query
+            tables, or both. Credentials stay in session memory only.
           </p>
 
-          <div className="setup-steps">
-            <div className="setup-step-row">
-              <span className="setup-step-ico">
-                <Database size={15} />
-              </span>
-              <div>
-                <h3>Session Pooler URI</h3>
-                <p>Connect your Supabase Postgres instance cleanly over IPv4 port 5432.</p>
-              </div>
-            </div>
-
-            <div className="setup-step-row">
-              <span className="setup-step-ico">
-                <Layers size={15} />
-              </span>
-              <div>
-                <h3>Automatic Schema Discovery</h3>
-                <p>Maps available operational tables and indexed files in seconds.</p>
-              </div>
-            </div>
-
-            <div className="setup-step-row">
-              <span className="setup-step-ico">
-                <KeyRound size={15} />
-              </span>
-              <div>
-                <h3>Bring Your Own Model Key</h3>
-                <p>Choose Gemini, OpenAI/Groq, or Ollama local with memory-only key storage.</p>
-              </div>
-            </div>
+          <div className="setup-flow-pills" aria-label="Database roles">
+            <span className="setup-step-pill">
+              <FileUp size={12} />
+              <span>Empty Supabase (Uploads)</span>
+            </span>
+            <Plus size={13} className="setup-step-sep" />
+            <span className="setup-step-pill">
+              <Database size={12} />
+              <span>Data DB (SQL)</span>
+            </span>
+            <Plus size={13} className="setup-step-sep" />
+            <span className="setup-step-pill">
+              <Sparkles size={12} />
+              <span>AI Chat</span>
+            </span>
           </div>
         </section>
 
-        <section className="setup-card-col" aria-label="Secure Session Setup">
+        <section className="setup-card-col" aria-label="Connect databases">
           <div className="setup-card-stack">
             <div className="setup-card-backdrop" aria-hidden="true" />
 
             <div className="setup-card">
               <h2>Connect databases</h2>
               <p className="setup-description">
-                Enter your connection URIs and preferred AI engine to start querying.
+                Provide at least one connection URI below to unlock your workspace.
               </p>
+
+              {needsSupabase && (
+                <div className="setup-nudge-banner">
+                  <strong>Upload storage needed:</strong> Create an empty Supabase project and
+                  paste its Session Pooler URI below to upload PDFs, Docs, or Spreadsheets.
+                </div>
+              )}
 
               <form onSubmit={handleConnect} className="setup-form" autoComplete="off">
                 <div className="setup-field">
-                  <label htmlFor="setup-db-uri">Supabase Database URI *</label>
+                  <div className="setup-field-head">
+                    <label htmlFor="setup-db-uri">Empty Supabase URI (For File Uploads)</label>
+                    <a
+                      href="https://supabase.com/dashboard"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="setup-create-link"
+                    >
+                      <span>Create empty</span>
+                      <ExternalLink size={11} />
+                    </a>
+                  </div>
                   <div className="setup-password-wrapper">
                     <input
                       id="setup-db-uri"
                       type={showPassword ? 'text' : 'password'}
-                      placeholder="postgresql://postgres:password@pooler.supabase.com:5432/postgres"
+                      placeholder="Paste empty Supabase Pooler URI"
+                      autoFocus={needsSupabase}
                       value={dbUri}
                       onChange={(e) => setDbUri(e.target.value)}
-                      required
                     />
                     <button
                       type="button"
@@ -215,11 +238,11 @@ function SetupPage() {
                 </div>
 
                 <div className="setup-field">
-                  <label htmlFor="setup-live-uri">Company Read-Only DB URI (Optional)</label>
+                  <label htmlFor="setup-live-uri">Existing Data DB URI (Read-Only SQL)</label>
                   <input
                     id="setup-live-uri"
                     type="password"
-                    placeholder="postgresql://qb_readonly:...@db.company.com:5432/prod"
+                    placeholder="Paste your Read-Only Postgres URI"
                     value={liveDbUri}
                     onChange={(e) => setLiveDbUri(e.target.value)}
                   />
@@ -276,7 +299,7 @@ function SetupPage() {
 
               <div className="setup-footer">
                 <ShieldCheck size={14} />
-                <span>Encrypted in active memory only · Never saved to browser disk</span>
+                <span>Encrypted in active memory only · Never saved to disk</span>
               </div>
             </div>
           </div>

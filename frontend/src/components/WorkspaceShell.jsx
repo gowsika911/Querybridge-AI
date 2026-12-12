@@ -26,10 +26,14 @@ export default function WorkspaceShell({ children }) {
   const location = useLocation()
   const {
     connected,
+    hasSupabase,
+    hasLiveDb,
     provider,
     threads,
     activeThreadId,
     userEmail,
+    supabaseGateOpen,
+    setSupabaseGateOpen,
     startNewChat,
     openThread,
     disconnectDb,
@@ -69,6 +73,14 @@ export default function WorkspaceShell({ children }) {
       : provider === 'ollama'
         ? 'Ollama Local'
         : 'Gemini 2.5'
+
+  const statusLabel = !connected
+    ? 'Connect Database'
+    : hasSupabase && hasLiveDb
+      ? 'Supabase + Data DB Connected'
+      : hasSupabase
+        ? 'Supabase Storage Connected'
+        : 'Data DB Connected (No Upload Storage)'
 
   return (
     <div className="ws-app">
@@ -218,8 +230,17 @@ export default function WorkspaceShell({ children }) {
               onClick={() => navigate('/setup')}
             >
               <span className="ws-status-dot" />
-              <span>{connected ? 'Read-Only Connected' : 'Connect Database'}</span>
+              <span>{statusLabel}</span>
             </button>
+            {connected && !hasSupabase && (
+              <button
+                type="button"
+                className="ws-supabase-nudge"
+                onClick={() => navigate('/setup?focus=supabase')}
+              >
+                + Connect Empty Supabase for Uploads
+              </button>
+            )}
           </div>
 
           <div className="ws-bar-right">
@@ -229,6 +250,52 @@ export default function WorkspaceShell({ children }) {
 
         <div className="ws-body">{children}</div>
       </div>
+
+      {supabaseGateOpen && (
+        <div
+          className="ws-gate-modal-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create and connect your Supabase"
+        >
+          <div className="ws-gate-modal">
+            <div className="ws-gate-modal-top">
+              <span className="ws-gate-badge">SUPABASE STORAGE REQUIRED FOR UPLOADS</span>
+              <h3>Create &amp; connect your empty Supabase</h3>
+              <p>
+                Uploaded PDFs, Word docs, and Excel/CSV files are stored strictly inside your own
+                Supabase database — never on QueryBridge servers.
+              </p>
+            </div>
+
+            <ol className="ws-gate-steps">
+              <li>Create a free empty project at supabase.com</li>
+              <li>Copy its PostgreSQL Session Pooler URI (Port 5432)</li>
+              <li>Paste it in Workspace Setup alongside your existing Data DB</li>
+            </ol>
+
+            <div className="ws-gate-actions">
+              <button
+                type="button"
+                className="ws-gate-primary"
+                onClick={() => {
+                  setSupabaseGateOpen(false)
+                  navigate('/setup?focus=supabase')
+                }}
+              >
+                Create &amp; Connect Supabase →
+              </button>
+              <button
+                type="button"
+                className="ws-gate-close"
+                onClick={() => setSupabaseGateOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

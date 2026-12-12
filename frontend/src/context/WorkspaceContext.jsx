@@ -140,10 +140,12 @@ function buildSmartReply(question) {
 export function WorkspaceProvider({ children }) {
   const [dbUri, setDbUri] = useState('')
   const [liveDbUri, setLiveDbUri] = useState('')
+  const [isDemo, setIsDemo] = useState(false)
   const [provider, setProvider] = useState('gemini')
   const [apiKey, setApiKey] = useState('')
   const [connected, setConnected] = useState(false)
   const [lockedThread, setLockedThread] = useState(false)
+  const [supabaseGateOpen, setSupabaseGateOpen] = useState(false)
 
   const [threads, setThreads] = useState(INITIAL_THREADS)
   const [activeThreadId, setActiveThreadId] = useState('')
@@ -151,6 +153,8 @@ export function WorkspaceProvider({ children }) {
   const [documents, setDocuments] = useState(INITIAL_DOCS)
   const [auditEvents, setAuditEvents] = useState(INITIAL_EVENTS)
 
+  const hasSupabase = Boolean(dbUri.trim()) || isDemo
+  const hasLiveDb = Boolean(liveDbUri.trim()) || isDemo
   const activeThread = threads.find((t) => t.id === activeThreadId) || null
   const messages = activeThread ? activeThread.messages : []
 
@@ -164,18 +168,27 @@ export function WorkspaceProvider({ children }) {
     return 'gowsika@company.com'
   }
 
-  function connectSession({ nextDbUri, nextLiveDbUri = '', nextProvider = 'gemini', nextApiKey = '' }) {
+  function connectSession({
+    nextDbUri = '',
+    nextLiveDbUri = '',
+    nextProvider = 'gemini',
+    nextApiKey = '',
+    demoMode = false,
+  }) {
     setDbUri(nextDbUri)
     setLiveDbUri(nextLiveDbUri)
+    setIsDemo(demoMode)
     setProvider(nextProvider)
     setApiKey(nextApiKey)
-    setConnected(true)
+    setConnected(Boolean(nextDbUri.trim() || nextLiveDbUri.trim() || demoMode))
     setLockedThread(false)
+    setSupabaseGateOpen(false)
   }
 
   function disconnectDb() {
     setDbUri('')
     setLiveDbUri('')
+    setIsDemo(false)
     setApiKey('')
     setConnected(false)
     setLockedThread(true)
@@ -225,11 +238,12 @@ export function WorkspaceProvider({ children }) {
     }
 
     let reply = buildSmartReply(question)
-    if (dbUri) {
+    const activeUri = dbUri || liveDbUri
+    if (activeUri) {
       try {
         const res = await api.post('/api/chat', {
           question: question.trim(),
-          db_uri: dbUri,
+          db_uri: dbUri || null,
           live_db_uri: liveDbUri || null,
           llm_provider: provider,
           api_key: apiKey || null,
@@ -273,7 +287,11 @@ export function WorkspaceProvider({ children }) {
   }
 
   async function uploadFile(file, scope = 'confidential') {
-    if (!file) return
+    if (!hasSupabase) {
+      setSupabaseGateOpen(true)
+      return false
+    }
+    if (!file) return false
     if (dbUri) {
       try {
         const form = new FormData()
@@ -307,6 +325,7 @@ export function WorkspaceProvider({ children }) {
       },
       ...prev,
     ])
+    return true
   }
 
   function saveArtifact(name) {
@@ -327,9 +346,11 @@ export function WorkspaceProvider({ children }) {
     sessionStorage.removeItem('user')
     setDbUri('')
     setLiveDbUri('')
+    setIsDemo(false)
     setApiKey('')
     setConnected(false)
     setLockedThread(false)
+    setSupabaseGateOpen(false)
   }
 
   return (
@@ -337,9 +358,14 @@ export function WorkspaceProvider({ children }) {
       value={{
         dbUri,
         liveDbUri,
+        isDemo,
+        hasSupabase,
+        hasLiveDb,
         provider,
         connected,
         lockedThread,
+        supabaseGateOpen,
+        setSupabaseGateOpen,
         threads,
         activeThreadId,
         messages,
