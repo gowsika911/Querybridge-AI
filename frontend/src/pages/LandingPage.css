@@ -290,10 +290,11 @@
 }
 
 .qb-eyebrow-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--qb-purple-2);
+  background: var(--qb-emerald-live);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
 }
 
 .qb-hero-title {
@@ -406,6 +407,22 @@
   background: var(--qb-purple);
   color: #ffffff;
   font-weight: 600;
+}
+
+.qb-save-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: var(--qb-radius-pill);
+  background: var(--qb-emerald-soft);
+  color: var(--qb-emerald);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.qb-seg-btn.active .qb-save-badge {
+  background: rgba(16, 185, 129, 0.24);
+  color: #ffffff;
 }
 
 /* Features Split */

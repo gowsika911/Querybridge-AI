@@ -292,6 +292,11 @@
   color: var(--qb-ink-3);
 }
 
+.login-security-note svg {
+  color: var(--qb-emerald);
+  flex-shrink: 0;
+}
+
 .login-footer {
   padding: 14px 24px 20px;
   text-align: center;

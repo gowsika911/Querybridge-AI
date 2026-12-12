@@ -267,7 +267,7 @@ export default function LandingPage() {
 
               <div className="qb-guard-sheet">
                 <div className="qb-guard-head">
-                  <ShieldCheck size={15} color="var(--qb-purple)" />
+                  <ShieldCheck size={15} color="var(--qb-emerald)" />
                   <span>Interactive Query Guardrail Test</span>
                 </div>
                 <div className="qb-guard-row">
@@ -336,7 +336,7 @@ export default function LandingPage() {
                     className={`qb-seg-btn ${billing === 'y' ? 'active' : ''}`}
                     onClick={() => setBilling('y')}
                   >
-                    Yearly · Save 20%
+                    Yearly <span className="qb-save-badge">-20%</span>
                   </button>
                 </div>
               </div>

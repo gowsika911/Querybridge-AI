@@ -176,7 +176,10 @@ export default function ChatPage() {
           </div>
 
           <div className="chat-toolbar-right">
-            <span className="chat-guard-note">Read-Only · PII Masked</span>
+            <span className="chat-guard-note">
+              <span className="chat-guard-dot" aria-hidden="true" />
+              Read-Only · PII Masked
+            </span>
             <button
               type="submit"
               className="chat-send-btn"
