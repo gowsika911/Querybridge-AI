@@ -7,8 +7,8 @@ import {
   Menu,
   MessageSquare,
   PanelLeftClose,
+  PanelLeftOpen,
   Plus,
-  Shield,
   Users,
   Lock,
 } from 'lucide-react'
@@ -36,7 +36,6 @@ export default function WorkspaceShell({ children }) {
     setSupabaseGateOpen,
     startNewChat,
     openThread,
-    disconnectDb,
     signOut,
   } = useWorkspace()
 
@@ -51,12 +50,6 @@ export default function WorkspaceShell({ children }) {
 
   function handleOpenThread(id) {
     openThread(id)
-    setMobileOpen(false)
-    navigate('/chat')
-  }
-
-  function handleDisconnect() {
-    disconnectDb()
     setMobileOpen(false)
     navigate('/chat')
   }
@@ -104,15 +97,15 @@ export default function WorkspaceShell({ children }) {
           <button
             type="button"
             className="ws-sb-icon-btn"
-            title="Toggle sidebar"
-            aria-label="Toggle sidebar"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             onClick={() => setCollapsed((v) => !v)}
           >
-            <PanelLeftClose size={16} />
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
         </div>
 
-        <button type="button" className="ws-sb-new" onClick={handleNewChat}>
+        <button type="button" className="ws-sb-new" onClick={handleNewChat} title="New chat">
           <span className="ws-sb-new-plus">
             <Plus size={14} />
           </span>
@@ -123,6 +116,7 @@ export default function WorkspaceShell({ children }) {
           <button
             type="button"
             className={`ws-sb-item ${location.pathname === '/setup' ? 'active' : ''}`}
+            title="Databases"
             onClick={() => {
               setMobileOpen(false)
               navigate('/setup')
@@ -134,24 +128,14 @@ export default function WorkspaceShell({ children }) {
           <button
             type="button"
             className={`ws-sb-item ${location.pathname === '/files' ? 'active' : ''}`}
+            title="Files"
             onClick={() => {
               setMobileOpen(false)
               navigate('/files')
             }}
           >
             <FolderOpen size={15} />
-            {!collapsed && <span>Files &amp; Folders</span>}
-          </button>
-          <button
-            type="button"
-            className={`ws-sb-item ${location.pathname === '/events' ? 'active' : ''}`}
-            onClick={() => {
-              setMobileOpen(false)
-              navigate('/events')
-            }}
-          >
-            <Shield size={15} />
-            {!collapsed && <span>Security Logs</span>}
+            {!collapsed && <span>Files</span>}
           </button>
         </div>
 
@@ -182,34 +166,21 @@ export default function WorkspaceShell({ children }) {
               <div className="ws-sb-account-meta">
                 <span className="ws-sb-account-email">{userEmail}</span>
                 <span className={`ws-sb-account-state ${connected ? 'ok' : ''}`}>
-                  {connected ? 'Database connected' : 'Setup required'}
+                  {connected ? 'Connected' : 'Setup required'}
                 </span>
               </div>
             )}
           </div>
 
-          <div className="ws-sb-foot-actions">
-            {connected && (
-              <button
-                type="button"
-                className="ws-sb-mini-action"
-                onClick={handleDisconnect}
-                title="Disconnect DB"
-              >
-                <Lock size={13} />
-                {!collapsed && <span>Disconnect</span>}
-              </button>
-            )}
-            <button
-              type="button"
-              className="ws-sb-mini-action"
-              onClick={handleSignOut}
-              title="Sign Out"
-            >
-              <LogOut size={13} />
-              {!collapsed && <span>Sign Out</span>}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="ws-sb-signout-icon"
+            onClick={handleSignOut}
+            title="Sign Out"
+            aria-label="Sign Out"
+          >
+            <LogOut size={15} />
+          </button>
         </div>
       </aside>
 
