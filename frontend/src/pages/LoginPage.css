@@ -28,29 +28,24 @@
   height: 100%;
 }
 
-.login-orbit-cw {
+.login-orbit-pulse {
   transform-origin: 0 0;
-  animation: qbOrbitCW 46s linear infinite;
+  animation: qbOrbitBreathe 6.5s ease-in-out infinite;
 }
 
-.login-orbit-ccw {
-  transform-origin: 0 0;
-  animation: qbOrbitCCW 54s linear infinite;
-}
-
-@keyframes qbOrbitCW {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes qbOrbitCCW {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
+@keyframes qbOrbitBreathe {
+  0%, 100% {
+    transform: scale(0.985);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.032);
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .login-orbit-cw,
-  .login-orbit-ccw {
+  .login-orbit-pulse {
     animation: none;
   }
 }

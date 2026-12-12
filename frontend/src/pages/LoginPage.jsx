@@ -12,15 +12,13 @@ const TOP_LINKS = [
 ]
 
 const ORBIT_RINGS = [
-  { r: 215, opacity: 0.14, dash: '', dir: 'none', dur: 0 },
-  { r: 245, opacity: 0.24, dash: '10 8', dir: 'cw', dur: 38 },
-  { r: 285, opacity: 0.2, dash: '4 8', dir: 'ccw', dur: 46 },
-  { r: 340, opacity: 0.12, dash: '', dir: 'none', dur: 0 },
-  { r: 380, opacity: 0.18, dash: '18 10', dir: 'cw', dur: 54 },
-  { r: 445, opacity: 0.15, dash: '5 9', dir: 'ccw', dur: 62 },
-  { r: 515, opacity: 0.09, dash: '', dir: 'none', dur: 0 },
-  { r: 565, opacity: 0.12, dash: '14 12', dir: 'cw', dur: 70 },
-  { r: 650, opacity: 0.08, dash: '4 11', dir: 'ccw', dur: 78 },
+  { r: 215, opacity: 0.22, dash: '', delay: 0 },
+  { r: 270, opacity: 0.19, dash: '4 8', delay: -0.75 },
+  { r: 330, opacity: 0.16, dash: '', delay: -1.5 },
+  { r: 400, opacity: 0.14, dash: '', delay: -2.25 },
+  { r: 475, opacity: 0.11, dash: '5 9', delay: -3.0 },
+  { r: 555, opacity: 0.085, dash: '', delay: -3.75 },
+  { r: 645, opacity: 0.06, dash: '', delay: -4.5 },
 ]
 
 const HALO_COUNT = 180
@@ -111,14 +109,8 @@ function LoginPage() {
               {ORBIT_RINGS.map((ring) => (
                 <g
                   key={ring.r}
-                  className={
-                    ring.dir === 'cw'
-                      ? 'login-orbit-cw'
-                      : ring.dir === 'ccw'
-                        ? 'login-orbit-ccw'
-                        : undefined
-                  }
-                  style={ring.dur ? { animationDuration: `${ring.dur}s` } : undefined}
+                  className="login-orbit-pulse"
+                  style={{ animationDelay: `${ring.delay}s` }}
                 >
                   <circle
                     cx={0}
@@ -127,7 +119,7 @@ function LoginPage() {
                     fill="none"
                     stroke="#4C1D95"
                     strokeOpacity={ring.opacity}
-                    strokeWidth="1.15"
+                    strokeWidth="1.1"
                     strokeDasharray={ring.dash || undefined}
                   />
                 </g>
