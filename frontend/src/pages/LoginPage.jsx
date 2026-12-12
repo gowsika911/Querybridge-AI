@@ -101,36 +101,38 @@ function LoginPage() {
       </div>
 
       <header className="login-navbar">
-        <div className="login-nav-left">
-          <Link to="/" className="login-logo">
-            <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
-            <span>QueryBridge AI</span>
-          </Link>
-        </div>
-
-        <nav className="login-top-pill" aria-label="Primary Navigation">
-          {TOP_LINKS.map((item) => (
-            <Link key={item.label} to={item.to} className="login-top-link">
-              {item.label}
+        <div className="login-navbar-inner">
+          <div className="login-nav-left">
+            <Link to="/" className="login-logo">
+              <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
+              <span>QueryBridge AI</span>
             </Link>
-          ))}
-        </nav>
+          </div>
 
-        <div className="login-nav-right">
-          <button
-            type="button"
-            className={`login-hdr-btn ${isLogin ? 'active' : 'ghost'}`}
-            onClick={() => setSearchParams({ mode: 'login' })}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            className={`login-hdr-btn ${!isLogin ? 'active' : 'ghost'}`}
-            onClick={() => setSearchParams({ mode: 'register' })}
-          >
-            Sign Up
-          </button>
+          <nav className="login-top-pill" aria-label="Primary Navigation">
+            {TOP_LINKS.map((item) => (
+              <Link key={item.label} to={item.to} className="login-top-link">
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="login-nav-right">
+            <button
+              type="button"
+              className={`login-hdr-btn ${isLogin ? 'active' : 'ghost'}`}
+              onClick={() => setSearchParams({ mode: 'login' })}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={`login-hdr-btn ${!isLogin ? 'active' : 'ghost'}`}
+              onClick={() => setSearchParams({ mode: 'register' })}
+            >
+              Sign Up
+            </button>
+          </div>
         </div>
       </header>
 
