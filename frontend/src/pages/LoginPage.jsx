@@ -11,6 +11,9 @@ const TOP_LINKS = [
   { label: 'Pricing', to: '/?tab=pricing' },
 ]
 
+const WAVE_COUNT = 32
+const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
+
 const HALO_COUNT = 180
 const HALO_PARTICLES = Array.from({ length: HALO_COUNT }, (_, i) => {
   // Deterministic golden-angle radial halo centered behind the auth card
@@ -77,26 +80,70 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Antigravity-Style Radial Particle Halo in rgb(98, 51, 214) */}
+      {/* Diagonal Dark-Purple Silk Wave + rgb(98, 51, 214) Sprinkle Dots */}
       <div className="login-ambient" aria-hidden="true">
         <svg
           className="login-halo-svg"
           viewBox="0 0 1440 780"
           preserveAspectRatio="xMidYMid slice"
         >
-          {HALO_PARTICLES.map((p) => (
-            <rect
-              key={p.id}
-              x={p.x.toFixed(1)}
-              y={p.y.toFixed(1)}
-              width={p.len}
-              height={2.1}
-              rx={1.05}
-              fill="rgb(98, 51, 214)"
-              fillOpacity={p.fade.toFixed(2)}
-              transform={`rotate(${p.deg.toFixed(1)} ${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-            />
-          ))}
+          <defs>
+            <linearGradient id="qbDiagWave" x1="0%" y1="85%" x2="100%" y2="20%">
+              <stop offset="0%" stopColor="#4C1D95" stopOpacity="0.14" />
+              <stop offset="28%" stopColor="#4C1D95" stopOpacity="0.34" />
+              <stop offset="52%" stopColor="rgb(98, 51, 214)" stopOpacity="0.46" />
+              <stop offset="76%" stopColor="#3B0764" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#5B21B6" stopOpacity="0.08" />
+            </linearGradient>
+            <radialGradient id="qbSprinkleFade" cx="68%" cy="50%" r="52%">
+              <stop offset="35%" stopColor="#FFFFFF" stopOpacity="1" />
+              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+            </radialGradient>
+            <mask id="qbSprinkleMask">
+              <rect width="1440" height="780" fill="url(#qbSprinkleFade)" />
+            </mask>
+          </defs>
+
+          <g>
+            {WAVE_INDICES.map((i) => {
+              const t = (i / (WAVE_COUNT - 1)) * 2 - 1
+              const y0 = 690 + t * 135
+              const c1y = 390 + t * 130
+              const c2y = 575 + t * 55
+              const py = 515 - t * 6
+              const c3y = 455 - t * 67
+              const c4y = 210 - t * 135
+              const ey = 165 - t * 175
+              const edgeBoost = 0.45 + 0.55 * Math.abs(t)
+
+              return (
+                <path
+                  key={i}
+                  d={`M -60 ${y0.toFixed(1)} C 250 ${c1y.toFixed(1)}, 530 ${c2y.toFixed(1)}, 690 ${py.toFixed(1)} C 850 ${c3y.toFixed(1)}, 1120 ${c4y.toFixed(1)}, 1500 ${ey.toFixed(1)}`}
+                  fill="none"
+                  stroke="url(#qbDiagWave)"
+                  strokeOpacity={edgeBoost.toFixed(2)}
+                  strokeWidth="1.1"
+                />
+              )
+            })}
+          </g>
+
+          <g mask="url(#qbSprinkleMask)">
+            {HALO_PARTICLES.map((p) => (
+              <rect
+                key={p.id}
+                x={p.x.toFixed(1)}
+                y={p.y.toFixed(1)}
+                width={p.len}
+                height={2.1}
+                rx={1.05}
+                fill="rgb(98, 51, 214)"
+                fillOpacity={p.fade.toFixed(2)}
+                transform={`rotate(${p.deg.toFixed(1)} ${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
+              />
+            ))}
+          </g>
         </svg>
       </div>
 
