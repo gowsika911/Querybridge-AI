@@ -11,7 +11,21 @@ const TOP_LINKS = [
   { label: 'Pricing', to: '/?tab=pricing' },
 ]
 
-const WAVE_INDICES = Array.from({ length: 22 }, (_, i) => i)
+const WAVE_COUNT = 32
+const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
+
+const SPARK_DOTS = [
+  { x: 140, y: 245, r: 2.1, o: 0.36 },
+  { x: 265, y: 410, r: 2.6, o: 0.44 },
+  { x: 355, y: 185, r: 1.8, o: 0.3 },
+  { x: 485, y: 318, r: 2.2, o: 0.35 },
+  { x: 582, y: 394, r: 2.8, o: 0.45 },
+  { x: 675, y: 270, r: 2.0, o: 0.34 },
+  { x: 755, y: 360, r: 2.4, o: 0.42 },
+  { x: 890, y: 215, r: 1.8, o: 0.28 },
+  { x: 960, y: 345, r: 2.2, o: 0.3 },
+  { x: 1120, y: 240, r: 1.7, o: 0.24 },
+]
 
 function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -65,29 +79,56 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Ambient Purple Wave Mesh & Glows */}
+      {/* Ambient Twisted Silk Wave Mesh & Soft Sparkles */}
       <div className="login-ambient" aria-hidden="true">
         <svg
           className="login-wave-svg"
-          viewBox="0 0 1440 620"
+          viewBox="0 0 1440 520"
           preserveAspectRatio="none"
         >
+          <defs>
+            <linearGradient id="qbWaveRibbon" x1="0%" y1="50%" x2="100%" y2="50%">
+              <stop offset="0%" stopColor="#7C3AED" stopOpacity="0.16" />
+              <stop offset="32%" stopColor="#6D28D9" stopOpacity="0.34" />
+              <stop offset="52%" stopColor="#5B21B6" stopOpacity="0.44" />
+              <stop offset="76%" stopColor="#7C3AED" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#A78BFA" stopOpacity="0.06" />
+            </linearGradient>
+          </defs>
+
           {WAVE_INDICES.map((i) => {
-            const offset = i * 9
-            const yStart = 210 + offset
-            const yC1 = 560 - offset * 1.15
-            const yC2 = 40 + offset * 0.9
-            const yEnd = 330 + offset * 0.7
+            const t = (i / (WAVE_COUNT - 1)) * 2 - 1
+            const y0 = 420 + t * 145
+            const c1y = 135 + t * 140
+            const c2y = 405 + t * 55
+            const py = 395 - t * 5
+            const c3y = 385 - t * 65
+            const c4y = 160 - t * 145
+            const ey = 240 - t * 190
+            const edgeBoost = 0.45 + 0.55 * Math.abs(t)
+
             return (
               <path
                 key={i}
-                d={`M -60 ${yStart} C 360 ${yC1}, 820 ${yC2}, 1500 ${yEnd}`}
+                d={`M -40 ${y0.toFixed(1)} C 190 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 580 ${py.toFixed(1)} C 730 ${c3y.toFixed(1)}, 980 ${c4y.toFixed(1)}, 1480 ${ey.toFixed(1)}`}
                 fill="none"
-                stroke="rgba(109, 40, 217, 0.14)"
+                stroke="url(#qbWaveRibbon)"
+                strokeOpacity={edgeBoost.toFixed(2)}
                 strokeWidth="1.05"
               />
             )
           })}
+
+          {SPARK_DOTS.map((d, idx) => (
+            <circle
+              key={idx}
+              cx={d.x}
+              cy={d.y}
+              r={d.r}
+              fill="#7C3AED"
+              fillOpacity={d.o}
+            />
+          ))}
         </svg>
       </div>
 

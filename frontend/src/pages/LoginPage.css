@@ -23,12 +23,12 @@
 
 .login-wave-svg {
   position: absolute;
-  left: -4%;
-  right: -4%;
-  bottom: -6%;
-  width: 108%;
-  height: 62%;
-  opacity: 0.95;
+  left: -3%;
+  right: -3%;
+  bottom: -2%;
+  width: 106%;
+  height: 64%;
+  opacity: 0.96;
 }
 
 /* Header Bar matching Reference Topbar */
