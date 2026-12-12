@@ -7,14 +7,19 @@
   height: 100dvh;
   overflow: hidden;
   position: relative;
-  background: var(--qb-purple-tint);
+  background: linear-gradient(180deg, #f6f4fc 0%, var(--qb-purple-tint) 100%);
 }
 
-/* Untouched 3D Purple Diamond / Crystal Background with Subtle Float */
+/* Untouched 3D Purple Diamond / Crystal Background, Positioned Slightly Lower with Subtle Float */
 .qb-diamond-layer {
   position: absolute;
-  inset: -16px -12px;
-  background: url("/assets/hero-bg.png") 78% center / cover no-repeat;
+  top: 26px;
+  right: -12px;
+  bottom: -52px;
+  left: -12px;
+  background: url("/assets/hero-bg.png") 78% 36% / cover no-repeat;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000000 76px);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000000 76px);
   pointer-events: none;
   z-index: 0;
   will-change: transform;
