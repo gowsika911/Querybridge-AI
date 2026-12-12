@@ -1,41 +1,25 @@
-/* Login & Sign Up — Reference 2-Column Wave Mesh Layout in Light 60-30-10 Purple Theme */
+/* Login & Sign Up — Deep Royal Purple Showcase + Luminous White Card */
 
 .login-page {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(circle at 92% 10%, rgba(133, 56, 232, 0.11) 0%, rgba(248, 246, 255, 0) 42%),
-    radial-gradient(circle at 8% 92%, rgba(105, 41, 196, 0.09) 0%, rgba(238, 231, 255, 0) 44%),
-    radial-gradient(ellipse 48% 52% at 74% 52%, rgba(105, 41, 196, 0.08) 0%, rgba(248, 246, 255, 0) 70%),
-    linear-gradient(150deg, #f8f6ff 0%, #f3eeff 52%, #eee7ff 100%);
-  color: #171329;
+    radial-gradient(ellipse 56% 58% at 74% 48%, rgba(133, 56, 232, 0.34) 0%, rgba(27, 7, 62, 0) 70%),
+    radial-gradient(ellipse 54% 52% at 14% 86%, rgba(105, 41, 196, 0.28) 0%, rgba(15, 4, 36, 0) 72%),
+    linear-gradient(155deg, #0e0422 0%, #1b073e 52%, #280b59 100%);
+  color: #ffffff;
   position: relative;
   overflow: hidden;
 }
 
-.login-ambient {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-}
-
-.login-halo-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-/* Header Bar: Option A Soft Lavender Frosted Rectangle Strip */
+/* Header Bar: Dark Frosted Royal Strip */
 .login-navbar {
   width: 100%;
-  background: rgba(243, 238, 255, 0.8);
+  background: rgba(14, 4, 34, 0.72);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--qb-border-subtle);
+  border-bottom: 1px dashed rgba(196, 181, 253, 0.16);
   position: relative;
   z-index: 10;
 }
@@ -63,7 +47,7 @@
   gap: 10px;
   font-size: 15.5px;
   font-weight: 700;
-  color: #171329;
+  color: #ffffff;
   text-decoration: none;
   letter-spacing: -0.02em;
 }
@@ -82,10 +66,9 @@
   gap: 4px;
   padding: 5px 10px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid var(--qb-border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(196, 181, 253, 0.18);
   backdrop-filter: blur(14px);
-  box-shadow: 0 4px 14px -6px rgba(23, 7, 51, 0.08);
 }
 
 .login-top-link {
@@ -93,14 +76,14 @@
   border-radius: var(--qb-radius-pill);
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--qb-ink-2);
+  color: rgba(237, 233, 254, 0.82);
   text-decoration: none;
   transition: color 0.14s ease, background 0.14s ease;
 }
 
 .login-top-link:hover {
-  color: var(--qb-purple);
-  background: var(--qb-purple-tint);
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .login-nav-right {
@@ -121,25 +104,24 @@
 }
 
 .login-hdr-btn.ghost {
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid var(--qb-border-subtle);
-  color: var(--qb-ink-2);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  color: rgba(237, 233, 254, 0.92);
 }
 
 .login-hdr-btn.ghost:hover {
-  background: #ffffff;
-  border-color: var(--qb-purple-light);
-  color: var(--qb-purple);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
 
 .login-hdr-btn.active {
   background: linear-gradient(135deg, #6025c9, #8538e8);
-  border: 1px solid transparent;
+  border: 1px solid rgba(221, 214, 254, 0.38);
   color: #ffffff;
-  box-shadow: 0 6px 16px -4px rgba(105, 41, 196, 0.42);
+  box-shadow: 0 6px 18px -4px rgba(133, 56, 232, 0.55);
 }
 
-/* Main 2-Column Stage: Card Top and Left Text Start on the Exact Same Row */
+/* Main 2-Column Top-Aligned Stage */
 .login-main {
   flex: 1;
   width: 100%;
@@ -166,14 +148,13 @@
   gap: 8px;
   padding: 6px 13px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid var(--qb-border-subtle);
-  color: #6929c4;
+  background: rgba(133, 56, 232, 0.14);
+  border: 1px solid rgba(196, 181, 253, 0.24);
+  color: #ddd6fe;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
   margin-bottom: 22px;
-  box-shadow: 0 4px 12px rgba(23, 19, 41, 0.04);
 }
 
 .login-eyebrow-dot {
@@ -181,7 +162,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--qb-emerald-live);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
 }
 
 .login-headline {
@@ -190,7 +171,7 @@
   line-height: 1.04;
   letter-spacing: -0.035em;
   font-weight: 800;
-  color: #171329;
+  color: #ffffff;
 }
 
 .login-subcopy {
@@ -198,8 +179,8 @@
   max-width: 420px;
   font-size: 15px;
   line-height: 1.58;
-  color: var(--qb-ink-2);
-  font-weight: 450;
+  color: rgba(237, 233, 254, 0.8);
+  font-weight: 400;
 }
 
 .login-flow-pills {
@@ -215,16 +196,15 @@
   gap: 5px;
   padding: 5px 13px;
   border-radius: var(--qb-radius-pill);
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid var(--qb-border-subtle);
-  color: #6929c4;
+  background: rgba(105, 41, 196, 0.26);
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  color: #ede9fe;
   font-size: 11.5px;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(23, 19, 41, 0.04);
 }
 
 .login-step-arrow {
-  color: var(--qb-purple-light);
+  color: rgba(196, 181, 253, 0.72);
 }
 
 /* Right Stacked Card Column */
@@ -238,31 +218,34 @@
   width: min(410px, 100%);
 }
 
-/* Subtle offset purple glass backplate lifting #FFFFFF Card */
+/* Subtle offset translucent glass backplate */
 .login-card-backdrop {
   position: absolute;
   inset: 14px -14px -14px 14px;
   border-radius: 22px;
-  background: rgba(105, 41, 196, 0.14);
-  border: 1px solid rgba(105, 41, 196, 0.28);
+  background: rgba(196, 181, 253, 0.08);
+  border: 1px solid rgba(196, 181, 253, 0.22);
   backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
 .login-card {
   position: relative;
-  background: #ffffff;
+  background: linear-gradient(180deg, #ffffff 0%, #f5f0ff 100%);
   color: #171329;
-  border: 1px solid #dfd6f8;
+  border: 1px solid rgba(255, 255, 255, 0.94);
   border-radius: 22px;
   padding: 34px 30px 28px;
-  box-shadow: 0 24px 60px -18px rgba(105, 41, 196, 0.2);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  box-shadow:
+    0 28px 68px -14px rgba(9, 3, 22, 0.74),
+    0 0 46px -12px rgba(133, 56, 232, 0.36);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .login-card:hover {
-  border-color: #cfc1f6;
-  box-shadow: 0 28px 64px -16px rgba(105, 41, 196, 0.24);
+  box-shadow:
+    0 30px 72px -14px rgba(9, 3, 22, 0.78),
+    0 0 54px -10px rgba(133, 56, 232, 0.44);
 }
 
 .login-card h2 {
@@ -338,7 +321,7 @@
 .login-field input:focus {
   border-color: #6929c4;
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(105, 41, 196, 0.12);
+  box-shadow: 0 0 0 3px rgba(105, 41, 196, 0.14);
 }
 
 .login-field input:-webkit-autofill,
@@ -378,7 +361,7 @@
 }
 
 .login-eye-btn:hover {
-  color: var(--qb-purple);
+  color: #6929c4;
 }
 
 .login-reset-note {
@@ -411,13 +394,13 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 10px 24px -6px rgba(96, 37, 201, 0.48);
+  box-shadow: 0 10px 24px -6px rgba(96, 37, 201, 0.55);
   transition: transform 0.14s ease, filter 0.14s ease;
 }
 
 .login-submit-btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  filter: brightness(1.06);
+  filter: brightness(1.08);
 }
 
 .login-submit-btn:disabled {
@@ -443,7 +426,7 @@
 }
 
 .login-switch-link:hover {
-  color: var(--qb-purple-dark);
+  color: #4c1d95;
   text-decoration: underline;
 }
 
@@ -458,7 +441,7 @@
   .login-main {
     grid-template-columns: 1fr;
     gap: 32px;
-    padding: 20px 20px 36px;
+    padding: 24px 20px 36px;
   }
   .login-hero-col {
     max-width: 100%;

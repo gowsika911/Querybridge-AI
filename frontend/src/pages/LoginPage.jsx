@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, Database, Eye, EyeOff, MessageSquare } from 'lucide-react'
+import PurpleWaveBackdrop from '../components/PurpleWaveBackdrop'
 import api from '../services/api'
 import './LoginPage.css'
 
@@ -10,9 +11,6 @@ const TOP_LINKS = [
   { label: 'Security', to: '/?tab=security' },
   { label: 'Pricing', to: '/?tab=pricing' },
 ]
-
-const WAVE_COUNT = 11
-const WAVE_INDICES = Array.from({ length: WAVE_COUNT }, (_, i) => i)
 
 function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -73,49 +71,7 @@ function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Option 1 + 2: Minimal Low-Opacity Bottom Silk Waves (No Scattered Dots) */}
-      <div className="login-ambient" aria-hidden="true">
-        <svg
-          className="login-halo-svg"
-          viewBox="0 0 1440 820"
-          preserveAspectRatio="xMidYMid slice"
-        >
-          <defs>
-            <linearGradient id="qbLowWave" x1="0%" y1="85%" x2="100%" y2="55%">
-              <stop offset="0%" stopColor="#6929C4" stopOpacity="0.06" />
-              <stop offset="30%" stopColor="#6929C4" stopOpacity="0.15" />
-              <stop offset="55%" stopColor="#8538E8" stopOpacity="0.18" />
-              <stop offset="82%" stopColor="#6025C9" stopOpacity="0.1" />
-              <stop offset="100%" stopColor="#8538E8" stopOpacity="0.02" />
-            </linearGradient>
-          </defs>
-
-          <g>
-            {WAVE_INDICES.map((i) => {
-              const t = (i / (WAVE_COUNT - 1)) * 2 - 1
-              const y0 = 755 + t * 52
-              const c1y = 635 + t * 58
-              const c2y = 775 + t * 26
-              const py = 738 - t * 3
-              const c3y = 701 - t * 32
-              const c4y = 590 - t * 56
-              const ey = 625 - t * 72
-              const edgeWeight = 0.55 + 0.45 * Math.abs(t)
-
-              return (
-                <path
-                  key={i}
-                  d={`M -50 ${y0.toFixed(1)} C 190 ${c1y.toFixed(1)}, 430 ${c2y.toFixed(1)}, 600 ${py.toFixed(1)} C 770 ${c3y.toFixed(1)}, 1010 ${c4y.toFixed(1)}, 1490 ${ey.toFixed(1)}`}
-                  fill="none"
-                  stroke="url(#qbLowWave)"
-                  strokeOpacity={edgeWeight.toFixed(2)}
-                  strokeWidth="0.95"
-                />
-              )
-            })}
-          </g>
-        </svg>
-      </div>
+      <PurpleWaveBackdrop />
 
       <header className="login-navbar">
         <div className="login-navbar-inner">
