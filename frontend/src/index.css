@@ -1,15 +1,28 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 html,
 body,
 #root {
-  min-height: 100%;
   margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  font-family: var(--qb-font);
+  background: var(--qb-bg);
+  color: var(--qb-ink);
+  -webkit-font-smoothing: antialiased;
 }
 
-body {
-  font-family: Arial, sans-serif;
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
