@@ -28,6 +28,33 @@
   height: 100%;
 }
 
+.login-orbit-cw {
+  transform-origin: 0 0;
+  animation: qbOrbitCW 46s linear infinite;
+}
+
+.login-orbit-ccw {
+  transform-origin: 0 0;
+  animation: qbOrbitCCW 54s linear infinite;
+}
+
+@keyframes qbOrbitCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes qbOrbitCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-orbit-cw,
+  .login-orbit-ccw {
+    animation: none;
+  }
+}
+
 /* Header Bar: Option A Soft Lavender Frosted Rectangle Strip */
 .login-navbar {
   width: 100%;

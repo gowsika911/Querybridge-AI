@@ -12,14 +12,15 @@ const TOP_LINKS = [
 ]
 
 const ORBIT_RINGS = [
-  { r: 215, opacity: 0.24, dash: '' },
-  { r: 275, opacity: 0.2, dash: '4 7' },
-  { r: 340, opacity: 0.17, dash: '' },
-  { r: 410, opacity: 0.14, dash: '' },
-  { r: 485, opacity: 0.11, dash: '5 9' },
-  { r: 565, opacity: 0.085, dash: '' },
-  { r: 650, opacity: 0.06, dash: '' },
-  { r: 740, opacity: 0.04, dash: '3 10' },
+  { r: 215, opacity: 0.14, dash: '', dir: 'none', dur: 0 },
+  { r: 245, opacity: 0.24, dash: '10 8', dir: 'cw', dur: 38 },
+  { r: 285, opacity: 0.2, dash: '4 8', dir: 'ccw', dur: 46 },
+  { r: 340, opacity: 0.12, dash: '', dir: 'none', dur: 0 },
+  { r: 380, opacity: 0.18, dash: '18 10', dir: 'cw', dur: 54 },
+  { r: 445, opacity: 0.15, dash: '5 9', dir: 'ccw', dur: 62 },
+  { r: 515, opacity: 0.09, dash: '', dir: 'none', dur: 0 },
+  { r: 565, opacity: 0.12, dash: '14 12', dir: 'cw', dur: 70 },
+  { r: 650, opacity: 0.08, dash: '4 11', dir: 'ccw', dur: 78 },
 ]
 
 const HALO_COUNT = 180
@@ -106,19 +107,32 @@ function LoginPage() {
           </defs>
 
           <g mask="url(#qbSprinkleMask)">
-            {ORBIT_RINGS.map((ring) => (
-              <circle
-                key={ring.r}
-                cx={980}
-                cy={395}
-                r={ring.r}
-                fill="none"
-                stroke="#4C1D95"
-                strokeOpacity={ring.opacity}
-                strokeWidth="1.05"
-                strokeDasharray={ring.dash || undefined}
-              />
-            ))}
+            <g transform="translate(980 395)">
+              {ORBIT_RINGS.map((ring) => (
+                <g
+                  key={ring.r}
+                  className={
+                    ring.dir === 'cw'
+                      ? 'login-orbit-cw'
+                      : ring.dir === 'ccw'
+                        ? 'login-orbit-ccw'
+                        : undefined
+                  }
+                  style={ring.dur ? { animationDuration: `${ring.dur}s` } : undefined}
+                >
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={ring.r}
+                    fill="none"
+                    stroke="#4C1D95"
+                    strokeOpacity={ring.opacity}
+                    strokeWidth="1.15"
+                    strokeDasharray={ring.dash || undefined}
+                  />
+                </g>
+              ))}
+            </g>
 
             {HALO_PARTICLES.map((p) => (
               <rect
