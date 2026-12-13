@@ -3,8 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
   CreditCard,
+  Database,
+  EyeOff,
   FileSpreadsheet,
   Home,
+  KeyRound,
   LayoutGrid,
   Lock,
   Shield,
@@ -16,6 +19,13 @@ import {
 import FeatureReel from '../components/FeatureReel'
 import { SECURITY_PILLARS, validateSqlStrict } from '../data/landingData'
 import './LandingPage.css'
+
+const SEC_ICONS = {
+  ram: KeyRound,
+  sovereignty: Database,
+  firewall: ShieldCheck,
+  pii: EyeOff,
+}
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Overview', Icon: Home },
@@ -62,7 +72,6 @@ export default function LandingPage() {
   const sectionRefs = useRef({})
   const didMountScrollRef = useRef(false)
   const pricingVisibleRef = useRef(false)
-  const [secIdx, setSecIdx] = useState(0)
   const [sqlInput, setSqlInput] = useState(SECURITY_PILLARS[0].sample)
   const [sqlResult, setSqlResult] = useState({
     ok: true,
@@ -195,11 +204,6 @@ export default function LandingPage() {
     setSqlResult(validateSqlStrict(query))
   }
 
-  function handlePickSec(idx) {
-    setSecIdx(idx)
-    runSqlTest(SECURITY_PILLARS[idx].sample)
-  }
-
   return (
     <div className="qb-shell">
       <header className="qb-topbar">
@@ -307,14 +311,12 @@ export default function LandingPage() {
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head" data-reveal>
-                <span className="qb-kicker qb-kicker-emerald">
-                  <span className="qb-kicker-dot" />
-                  PRODUCT IN MOTION · LIVE REEL
-                </span>
-                <h2>Watch how QueryBridge turns tables &amp; PDFs into answers.</h2>
+                <span className="qb-kicker">PRODUCT WORKFLOW</span>
+                <h2>Tables and documents in one flow.</h2>
                 <p>
-                  Connect empty Supabase + read-only Postgres, scan documents with RapidOCR, and
-                  export verified reports in seconds.
+                  Connect an empty Supabase alongside your read-only Postgres database, extract
+                  scanned PDFs with RapidOCR, and export cited answers straight from chat without
+                  leaving your workspace.
                 </p>
               </div>
 
@@ -369,14 +371,12 @@ export default function LandingPage() {
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head" data-reveal>
-                <span className="qb-kicker qb-kicker-emerald">
-                  <span className="qb-kicker-dot" />
-                  ZERO-TRUST SECURITY · VAULT GUARD ACTIVE
-                </span>
-                <h2>Your credentials never touch disk. Your data stays yours.</h2>
+                <span className="qb-kicker">SECURITY ARCHITECTURE</span>
+                <h2>Private by architecture. Read-only always.</h2>
                 <p>
-                  Built for sensitive finance, legal, and operations datasets with ephemeral
-                  encryption and deterministic SQL firewalling.
+                  Credentials stay strictly in Fernet-encrypted session memory while uploaded
+                  documents remain in your own Supabase, backed by deterministic SQL verification on
+                  every prompt.
                 </p>
               </div>
 
@@ -408,23 +408,20 @@ export default function LandingPage() {
                 </div>
 
                 <div className="qb-sec-right">
-                  <div className="qb-sec-pillars">
-                    {SECURITY_PILLARS.map((item, idx) => {
-                      const isOpen = secIdx === idx
+                  <div className="qb-sec-grid-2x2">
+                    {SECURITY_PILLARS.map((item) => {
+                      const IconComp = SEC_ICONS[item.id] || ShieldCheck
                       return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className={`qb-pillar-card ${isOpen ? 'active' : ''}`}
-                          onClick={() => handlePickSec(idx)}
-                        >
-                          <div className="qb-pillar-top">
-                            <span className="qb-pillar-num">{item.num}</span>
-                            <h3>{item.title}</h3>
-                            <span className="qb-pillar-tag">{item.tag}</span>
+                        <div key={item.id} className="qb-sec-card">
+                          <div className="qb-sec-card-top">
+                            <span className="qb-sec-ico">
+                              <IconComp size={15} />
+                            </span>
+                            <span className="qb-sec-card-tag">{item.tag}</span>
                           </div>
-                          {isOpen && <p className="qb-pillar-detail">{item.detail}</p>}
-                        </button>
+                          <h3>{item.title}</h3>
+                          <p>{item.detail}</p>
+                        </div>
                       )
                     })}
                   </div>
@@ -515,8 +512,11 @@ export default function LandingPage() {
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head" data-reveal>
                 <span className="qb-kicker">PLANS &amp; ACCESS</span>
-                <h2>Simple plans that scale with your workspace.</h2>
-                <p>Installable desktop and mobile web app access included on every plan.</p>
+                <h2>Plans built for every workspace.</h2>
+                <p>
+                  Start free with your own database and API keys, or upgrade for live team Postgres
+                  access, scanned PDF citations, and installable desktop and mobile web apps.
+                </p>
               </div>
 
               <div className="qb-segmented-row" data-reveal>
