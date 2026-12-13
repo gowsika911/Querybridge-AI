@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Check, CreditCard, Home, LayoutGrid, Shield, ShieldCheck, User, X } from 'lucide-react'
 import {
-  DEPTS,
-  DEPT_TABS,
-  SECURITY_ZONES,
-  validateSqlStrict,
-} from '../data/landingData'
+  Check,
+  CreditCard,
+  Database,
+  FileSpreadsheet,
+  Home,
+  LayoutGrid,
+  Lock,
+  ScanText,
+  Shield,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  User,
+  X,
+} from 'lucide-react'
+import { FEATURE_MODES, SECURITY_PILLARS, validateSqlStrict } from '../data/landingData'
 import './LandingPage.css'
 
 const NAV_ITEMS = [
@@ -26,13 +36,12 @@ export default function LandingPage() {
   const [scrollPct, setScrollPct] = useState(0)
   const sectionRefs = useRef({})
   const didMountScrollRef = useRef(false)
-  const [deptIdx, setDeptIdx] = useState(0)
-  const [roleIdx, setRoleIdx] = useState(0)
+  const [modeIdx, setModeIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)
-  const [sqlInput, setSqlInput] = useState(SECURITY_ZONES[0].sample)
+  const [sqlInput, setSqlInput] = useState(SECURITY_PILLARS[0].sample)
   const [sqlResult, setSqlResult] = useState({
     ok: true,
-    msg: 'Ready — enter any read-only SELECT or unsafe write query to validate.',
+    msg: 'Allowed — read-only SELECT verified (50-row safety limit).',
   })
   const [billing, setBilling] = useState('m')
   const [pwaOpen, setPwaOpen] = useState(false)
@@ -144,11 +153,6 @@ export default function LandingPage() {
     navigate(`/login?mode=${mode}`)
   }
 
-  function handleSelectDept(idx) {
-    setDeptIdx(idx)
-    setRoleIdx(0)
-  }
-
   function runSqlTest(preset) {
     const query = preset !== undefined ? preset : sqlInput
     if (preset !== undefined) setSqlInput(preset)
@@ -157,11 +161,10 @@ export default function LandingPage() {
 
   function handlePickSec(idx) {
     setSecIdx(idx)
-    runSqlTest(SECURITY_ZONES[idx].sample)
+    runSqlTest(SECURITY_PILLARS[idx].sample)
   }
 
-  const activeRoles = DEPTS[deptIdx]
-  const selectedRole = activeRoles[roleIdx] || activeRoles[0]
+  const activeFeature = FEATURE_MODES[modeIdx] || FEATURE_MODES[0]
 
   return (
     <div className="qb-shell">
@@ -272,82 +275,128 @@ export default function LandingPage() {
               <div className="qb-editorial-head" data-reveal>
                 <span className="qb-kicker qb-kicker-emerald">
                   <span className="qb-kicker-dot" />
-                  WORKFLOWS · LIVE ROUTING
+                  UNIFIED ENGINE · ZERO ETL
                 </span>
-                <h2>Ask anything across tables and files.</h2>
+                <h2>From raw tables and messy PDFs to verified answers.</h2>
                 <p>
-                  Select a team to see how QueryBridge turns plain English questions into verified,
-                  cited answers.
+                  No schema tagging or manual pipelines — QueryBridge pairs semantic file search
+                  with strict read-only Postgres execution in one workspace.
                 </p>
               </div>
 
-              <div className="qb-segmented-row" data-reveal>
-                <div className="qb-segmented">
-                  {DEPT_TABS.map((tab, idx) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      className={`qb-seg-btn ${deptIdx === idx ? 'active' : ''}`}
-                      onClick={() => handleSelectDept(idx)}
-                    >
-                      {tab}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="qb-flow-split" data-reveal>
-                <div className="qb-role-list">
-                  {activeRoles.map((r, idx) => (
-                    <button
-                      key={r.t}
-                      type="button"
-                      className={`qb-role-row ${roleIdx === idx ? 'active' : ''}`}
-                      onClick={() => setRoleIdx(idx)}
-                    >
-                      <span className="qb-role-num">{r.k}</span>
-                      <div>
-                        <h3>{r.t}</h3>
-                        <p>{r.d}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="qb-preview-sheet">
-                  <div className="qb-preview-bar">
-                    <span>{selectedRole.t}</span>
-                    <div className="qb-preview-pills">
-                      <span className="qb-emerald-pill">
-                        <span className="qb-live-dot" /> Read-Only
-                      </span>
-                      <span className="qb-mode-pill">{selectedRole.route}</span>
+              <div className="qb-bento-grid" data-reveal>
+                <div className="qb-bento-live">
+                  <div className="qb-bento-live-top">
+                    <div>
+                      <span className="qb-bento-eyebrow">INTERACTIVE PIPELINE</span>
+                      <h3>One prompt across databases &amp; docs</h3>
+                    </div>
+                    <div className="qb-mode-tabs" role="tablist" aria-label="Engine modes">
+                      {FEATURE_MODES.map((m, idx) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={modeIdx === idx}
+                          className={`qb-mode-tab ${modeIdx === idx ? 'active' : ''}`}
+                          onClick={() => setModeIdx(idx)}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  <div className="qb-preview-block">
-                    <label>Question</label>
-                    <p>“{selectedRole.q}”</p>
+                  <div className="qb-bento-prompt-box">
+                    <span className="qb-prompt-ico">
+                      <Sparkles size={13} />
+                    </span>
+                    <p>“{activeFeature.prompt}”</p>
+                    <span className="qb-emerald-pill">
+                      <span className="qb-live-dot" /> {activeFeature.tag}
+                    </span>
                   </div>
 
-                  <div className="qb-preview-block">
-                    <label>Execution Preview</label>
-                    <code>{selectedRole.sql}</code>
+                  <div className="qb-bento-code-box">
+                    <div className="qb-bento-code-head">
+                      <span>{activeFeature.engine}</span>
+                      <span className="qb-mode-pill">SELECT-Only Enforced</span>
+                    </div>
+                    <code>{activeFeature.query}</code>
                   </div>
 
-                  <div className="qb-preview-footer">
+                  <div className="qb-bento-answer">
+                    <div>
+                      <span className="qb-answer-k">Verified Output</span>
+                      <p>{activeFeature.answer}</p>
+                    </div>
                     <span className="qb-cite-badge">
                       <span className="qb-live-dot" />
-                      Cited from {selectedRole.cite}
+                      {activeFeature.badge}
                     </span>
-                    <button
-                      type="button"
-                      className="qb-btn qb-btn-primary"
-                      style={{ height: 34, fontSize: 12.5 }}
-                      onClick={() => goToAuth('register')}
-                    >
-                      Try in Workspace →
-                    </button>
+                  </div>
+                </div>
+
+                <div className="qb-bento-side">
+                  <div className="qb-bento-card qb-bento-purple">
+                    <div className="qb-bento-card-ico">
+                      <ScanText size={18} />
+                    </div>
+                    <span className="qb-bento-mini-k">SCANNED DOCS &amp; SHEETS</span>
+                    <h3>RapidOCR + Columnar Parsing</h3>
+                    <p>
+                      Drop scanned PDFs, Word contracts, invoices, or Excel sheets — indexed into
+                      your private store with exact page-level citations.
+                    </p>
+                    <div className="qb-format-chips">
+                      <span>PDF</span>
+                      <span>DOCX</span>
+                      <span>XLSX</span>
+                      <span>CSV</span>
+                      <span>PNG</span>
+                    </div>
+                  </div>
+
+                  <div className="qb-bento-card qb-bento-emerald">
+                    <div className="qb-bento-card-ico emerald">
+                      <Database size={18} />
+                    </div>
+                    <span className="qb-bento-mini-k emerald">DUAL-DB FREEDOM</span>
+                    <h3>Empty Supabase + Live Read-Only DB</h3>
+                    <p>
+                      Attach an empty Supabase for uploaded files alongside your production
+                      read-only PostgreSQL database — swap Gemini 2.5, Groq, or Ollama anytime.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="qb-bento-strip" data-reveal>
+                <div className="qb-strip-item">
+                  <span className="qb-strip-ico">
+                    <FileSpreadsheet size={16} />
+                  </span>
+                  <div>
+                    <strong>Instant Output Folders</strong>
+                    <p>Save any verified table or answer straight to workspace folders inside chat.</p>
+                  </div>
+                </div>
+                <div className="qb-strip-item">
+                  <span className="qb-strip-ico emerald">
+                    <Lock size={16} />
+                  </span>
+                  <div>
+                    <strong>Auto-Masked PII in RAM</strong>
+                    <p>Emails, phone numbers, and IDs are masked in memory before LLM calls.</p>
+                  </div>
+                </div>
+                <div className="qb-strip-item">
+                  <span className="qb-strip-ico">
+                    <Smartphone size={16} />
+                  </span>
+                  <div>
+                    <strong>Installable Desktop &amp; Mobile App</strong>
+                    <p>Install QueryBridge AI as a lightweight native-style PWA in one click.</p>
                   </div>
                 </div>
               </div>
@@ -373,75 +422,108 @@ export default function LandingPage() {
               <div className="qb-editorial-head" data-reveal>
                 <span className="qb-kicker qb-kicker-emerald">
                   <span className="qb-kicker-dot" />
-                  SECURITY ARCHITECTURE · ZERO DISK FOOTPRINT
+                  ZERO-TRUST SECURITY · VAULT GUARD ACTIVE
                 </span>
-                <h2>Private by architecture. Read-only by design.</h2>
+                <h2>Your credentials never touch disk. Your data stays yours.</h2>
                 <p>
-                  Database URIs stay in encrypted active memory while every query passes strict
-                  read-only validation.
+                  Built for sensitive finance, legal, and operations datasets with ephemeral
+                  encryption and deterministic SQL firewalling.
                 </p>
               </div>
 
-              <div className="qb-grid-4" data-reveal>
-                {SECURITY_ZONES.map((z, idx) => (
-                  <button
-                    key={z.tag}
-                    type="button"
-                    className={`qb-hairline-card ${secIdx === idx ? 'active' : ''}`}
-                    onClick={() => handlePickSec(idx)}
-                  >
-                    <div className="qb-card-meta-row">
-                      <span className="qb-card-num">{z.tag}</span>
-                      <span className="qb-card-tag">{z.meta}</span>
-                    </div>
-                    <h3>{z.title}</h3>
-                    <p>{z.desc}</p>
-                  </button>
-                ))}
-              </div>
-
-              <div className="qb-guard-sheet" data-reveal>
-                <div className="qb-guard-head">
-                  <ShieldCheck size={15} color="var(--qb-emerald)" />
-                  <span>Interactive Query Guardrail Test</span>
-                </div>
-                <div className="qb-guard-row">
-                  <input
-                    className="qb-sql-inp"
-                    value={sqlInput}
-                    onChange={(e) => setSqlInput(e.target.value)}
-                    aria-label="Test SQL query"
+              <div className="qb-sec-showcase" data-reveal>
+                <div className="qb-sec-visual-card">
+                  <img
+                    src="/assets/security-visual.jpg"
+                    alt="3D Purple and Emerald Security Shield Protecting Database Cubes"
+                    className="qb-sec-art"
                   />
-                  <button
-                    type="button"
-                    className="qb-btn qb-btn-outline"
-                    style={{ height: 36, fontSize: 12 }}
-                    onClick={() =>
-                      runSqlTest('SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;')
-                    }
-                  >
-                    Safe Query
-                  </button>
-                  <button
-                    type="button"
-                    className="qb-btn qb-btn-outline"
-                    style={{ height: 36, fontSize: 12 }}
-                    onClick={() => runSqlTest('DROP TABLE qb_users;')}
-                  >
-                    Unsafe Query
-                  </button>
-                  <button
-                    type="button"
-                    className="qb-btn qb-btn-primary"
-                    style={{ height: 36, fontSize: 12 }}
-                    onClick={() => runSqlTest()}
-                  >
-                    Validate
-                  </button>
+                  <div className="qb-sec-float-top">
+                    <span className="qb-live-dot" />
+                    <span>Zero Disk Footprint · Ephemeral RAM</span>
+                  </div>
+                  <div className="qb-sec-float-bar">
+                    <div>
+                      <strong>Fernet Encrypted</strong>
+                      <span>Session keys</span>
+                    </div>
+                    <div>
+                      <strong>AST Verified</strong>
+                      <span>SELECT only</span>
+                    </div>
+                    <div>
+                      <strong>BYO Supabase</strong>
+                      <span>Private storage</span>
+                    </div>
+                  </div>
                 </div>
-                <div className={`qb-guard-status ${sqlResult.ok ? 'ok' : 'err'}`}>
-                  {sqlResult.ok ? '● ' : '✕ '}
-                  {sqlResult.msg}
+
+                <div className="qb-sec-right">
+                  <div className="qb-sec-pillars">
+                    {SECURITY_PILLARS.map((item, idx) => {
+                      const isOpen = secIdx === idx
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`qb-pillar-card ${isOpen ? 'active' : ''}`}
+                          onClick={() => handlePickSec(idx)}
+                        >
+                          <div className="qb-pillar-top">
+                            <span className="qb-pillar-num">{item.num}</span>
+                            <h3>{item.title}</h3>
+                            <span className="qb-pillar-tag">{item.tag}</span>
+                          </div>
+                          {isOpen && <p className="qb-pillar-detail">{item.detail}</p>}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="qb-guard-sheet">
+                    <div className="qb-guard-head">
+                      <ShieldCheck size={15} color="var(--qb-emerald)" />
+                      <span>Test Live SQL AST Firewall</span>
+                    </div>
+                    <div className="qb-guard-row">
+                      <input
+                        className="qb-sql-inp"
+                        value={sqlInput}
+                        onChange={(e) => setSqlInput(e.target.value)}
+                        aria-label="Test SQL query"
+                      />
+                      <button
+                        type="button"
+                        className="qb-btn qb-btn-outline"
+                        style={{ height: 34, fontSize: 12, padding: '0 12px' }}
+                        onClick={() =>
+                          runSqlTest('SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;')
+                        }
+                      >
+                        Safe SELECT
+                      </button>
+                      <button
+                        type="button"
+                        className="qb-btn qb-btn-outline"
+                        style={{ height: 34, fontSize: 12, padding: '0 12px' }}
+                        onClick={() => runSqlTest('DROP TABLE qb_users;')}
+                      >
+                        Unsafe DROP
+                      </button>
+                      <button
+                        type="button"
+                        className="qb-btn qb-btn-primary"
+                        style={{ height: 34, fontSize: 12, padding: '0 14px' }}
+                        onClick={() => runSqlTest()}
+                      >
+                        Validate
+                      </button>
+                    </div>
+                    <div className={`qb-guard-status ${sqlResult.ok ? 'ok' : 'err'}`}>
+                      {sqlResult.ok ? '● ' : '✕ '}
+                      {sqlResult.msg}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
