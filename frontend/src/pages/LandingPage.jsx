@@ -2,17 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
+  ChevronDown,
   CreditCard,
   Database,
   EyeOff,
-  FileSpreadsheet,
   Home,
   KeyRound,
   LayoutGrid,
-  Lock,
   Shield,
   ShieldCheck,
-  Smartphone,
   User,
   X,
 } from 'lucide-react'
@@ -78,6 +76,7 @@ export default function LandingPage() {
     msg: 'Allowed — read-only SELECT verified (50-row safety limit).',
   })
   const [billing, setBilling] = useState('m')
+  const [openSecId, setOpenSecId] = useState(null)
   const [pricingBurstKey, setPricingBurstKey] = useState(0)
   const [pwaOpen, setPwaOpen] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
@@ -321,36 +320,6 @@ export default function LandingPage() {
               </div>
 
               <FeatureReel />
-
-              <div className="qb-bento-strip" data-reveal>
-                <div className="qb-strip-item">
-                  <span className="qb-strip-ico">
-                    <FileSpreadsheet size={16} />
-                  </span>
-                  <div>
-                    <strong>Instant Output Folders</strong>
-                    <p>Save any verified table or answer straight to workspace folders inside chat.</p>
-                  </div>
-                </div>
-                <div className="qb-strip-item">
-                  <span className="qb-strip-ico emerald">
-                    <Lock size={16} />
-                  </span>
-                  <div>
-                    <strong>Auto-Masked PII in RAM</strong>
-                    <p>Emails, phone numbers, and IDs are masked in memory before LLM calls.</p>
-                  </div>
-                </div>
-                <div className="qb-strip-item">
-                  <span className="qb-strip-ico">
-                    <Smartphone size={16} />
-                  </span>
-                  <div>
-                    <strong>Installable Desktop &amp; Mobile App</strong>
-                    <p>Install QueryBridge AI as a lightweight native-style PWA in one click.</p>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         </section>
@@ -408,20 +377,31 @@ export default function LandingPage() {
                 </div>
 
                 <div className="qb-sec-right">
-                  <div className="qb-sec-grid-2x2">
+                  <div className="qb-sec-list">
                     {SECURITY_PILLARS.map((item) => {
                       const IconComp = SEC_ICONS[item.id] || ShieldCheck
+                      const isOpen = openSecId === item.id
                       return (
-                        <div key={item.id} className="qb-sec-card">
-                          <div className="qb-sec-card-top">
-                            <span className="qb-sec-ico">
-                              <IconComp size={15} />
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`qb-sec-row ${isOpen ? 'open' : ''}`}
+                          aria-expanded={isOpen}
+                          onClick={() => {
+                            const next = isOpen ? null : item.id
+                            setOpenSecId(next)
+                            if (next) runSqlTest(item.sample)
+                          }}
+                        >
+                          <div className="qb-sec-row-head">
+                            <span className="qb-sec-row-ico">
+                              <IconComp size={16} />
                             </span>
-                            <span className="qb-sec-card-tag">{item.tag}</span>
+                            <h3>{item.title}</h3>
+                            <ChevronDown size={16} className="qb-sec-row-chev" />
                           </div>
-                          <h3>{item.title}</h3>
-                          <p>{item.detail}</p>
-                        </div>
+                          {isOpen && <p className="qb-sec-row-desc">{item.detail}</p>}
+                        </button>
                       )
                     })}
                   </div>
