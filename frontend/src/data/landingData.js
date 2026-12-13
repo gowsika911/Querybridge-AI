@@ -57,12 +57,12 @@ export const DEPTS = [
     },
     {
       k: '03',
-      t: 'Query Activity Audit',
-      d: 'Review blocked write attempts and execution latency across team sessions.',
-      route: 'Audit Trail',
-      q: 'Summarize blocked SQL statements across team workspaces this week.',
-      sql: 'SELECT event_type, status, latency_ms FROM qb_audit_events LIMIT 50;',
-      cite: 'Workspace Activity Log',
+      t: 'Saved Output & Export Insights',
+      d: 'Review blocked write attempts and export verified tables cleanly in chat.',
+      route: 'Read-Only Guard',
+      q: 'Summarize verified sales rows and highlight any blocked write patterns.',
+      sql: '-- AST Guardrail verified: SELECT only · LIMIT 50 enforced',
+      cite: 'Chat Output Folder · CSV',
     },
   ],
   [

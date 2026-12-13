@@ -6,7 +6,7 @@ import api from '../services/api'
 import './LoginPage.css'
 
 const TOP_LINKS = [
-  { label: 'Home', to: '/' },
+  { label: 'Overview', to: '/' },
   { label: 'Features', to: '/?tab=flow' },
   { label: 'Security', to: '/?tab=security' },
   { label: 'Pricing', to: '/?tab=pricing' },

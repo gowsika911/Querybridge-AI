@@ -23,7 +23,9 @@ export default function LandingPage() {
   const [activeSection, setActiveSection] = useState(
     initialTab && ['home', 'flow', 'security', 'pricing'].includes(initialTab) ? initialTab : 'home'
   )
+  const [scrollPct, setScrollPct] = useState(0)
   const sectionRefs = useRef({})
+  const didMountScrollRef = useRef(false)
   const [deptIdx, setDeptIdx] = useState(0)
   const [roleIdx, setRoleIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)
@@ -40,6 +42,7 @@ export default function LandingPage() {
     const target = sectionRefs.current[id]
     setActiveSection(id)
     if (updateQuery) {
+      didMountScrollRef.current = true
       setSearchParams(id === 'home' ? {} : { tab: id }, { replace: true })
     }
     if (target) {
@@ -49,6 +52,10 @@ export default function LandingPage() {
 
   useEffect(() => {
     const tab = searchParams.get('tab')
+    if (didMountScrollRef.current) {
+      didMountScrollRef.current = false
+      return
+    }
     if (tab && ['home', 'flow', 'security', 'pricing'].includes(tab)) {
       const target = sectionRefs.current[tab]
       if (target) {
@@ -58,6 +65,41 @@ export default function LandingPage() {
       }
     }
   }, [searchParams])
+
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement
+      const maxScroll = doc.scrollHeight - doc.clientHeight
+      if (maxScroll <= 0) {
+        setScrollPct(0)
+        return
+      }
+      setScrollPct(Math.min(100, Math.max(0, (window.scrollY / maxScroll) * 100)))
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const revealEls = Array.from(document.querySelectorAll('[data-reveal]'))
+    if (!revealEls.length || typeof IntersectionObserver === 'undefined') return
+
+    const revealObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-revealed')
+            revealObserver.unobserve(entry.target)
+          }
+        })
+      },
+      { threshold: 0.14, rootMargin: '0px 0px -40px 0px' }
+    )
+
+    revealEls.forEach((el) => revealObserver.observe(el))
+    return () => revealObserver.disconnect()
+  }, [])
 
   useEffect(() => {
     const nodes = NAV_ITEMS.map((item) => sectionRefs.current[item.id]).filter(Boolean)
@@ -124,6 +166,7 @@ export default function LandingPage() {
   return (
     <div className="qb-shell">
       <header className="qb-topbar">
+        <div className="qb-scroll-progress" style={{ width: `${scrollPct}%` }} aria-hidden="true" />
         <div className="qb-topbar-inner">
           <div className="qb-topbar-left">
             <button type="button" className="qb-brand" onClick={() => scrollToSection('home')}>
@@ -219,10 +262,18 @@ export default function LandingPage() {
           className="qb-section qb-section-tint"
           aria-label="Features"
         >
+          <div className="qb-ambient-bg" aria-hidden="true">
+            <span className="qb-orb qb-orb-purple" />
+            <span className="qb-orb qb-orb-emerald" />
+            <div className="qb-ambient-grid" />
+          </div>
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
-              <div className="qb-editorial-head">
-                <span className="qb-kicker">WORKFLOWS</span>
+              <div className="qb-editorial-head" data-reveal>
+                <span className="qb-kicker qb-kicker-emerald">
+                  <span className="qb-kicker-dot" />
+                  WORKFLOWS · LIVE ROUTING
+                </span>
                 <h2>Ask anything across tables and files.</h2>
                 <p>
                   Select a team to see how QueryBridge turns plain English questions into verified,
@@ -230,7 +281,7 @@ export default function LandingPage() {
                 </p>
               </div>
 
-              <div className="qb-segmented-row">
+              <div className="qb-segmented-row" data-reveal>
                 <div className="qb-segmented">
                   {DEPT_TABS.map((tab, idx) => (
                     <button
@@ -245,7 +296,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <div className="qb-flow-split">
+              <div className="qb-flow-split" data-reveal>
                 <div className="qb-role-list">
                   {activeRoles.map((r, idx) => (
                     <button
@@ -266,7 +317,12 @@ export default function LandingPage() {
                 <div className="qb-preview-sheet">
                   <div className="qb-preview-bar">
                     <span>{selectedRole.t}</span>
-                    <span className="qb-mode-pill">{selectedRole.route}</span>
+                    <div className="qb-preview-pills">
+                      <span className="qb-emerald-pill">
+                        <span className="qb-live-dot" /> Read-Only
+                      </span>
+                      <span className="qb-mode-pill">{selectedRole.route}</span>
+                    </div>
                   </div>
 
                   <div className="qb-preview-block">
@@ -280,7 +336,10 @@ export default function LandingPage() {
                   </div>
 
                   <div className="qb-preview-footer">
-                    <span className="qb-cite-text">Cited from {selectedRole.cite}</span>
+                    <span className="qb-cite-badge">
+                      <span className="qb-live-dot" />
+                      Cited from {selectedRole.cite}
+                    </span>
                     <button
                       type="button"
                       className="qb-btn qb-btn-primary"
@@ -301,13 +360,21 @@ export default function LandingPage() {
           ref={(el) => {
             sectionRefs.current.security = el
           }}
-          className="qb-section"
+          className="qb-section qb-section-security"
           aria-label="Security"
         >
+          <div className="qb-sec-bg" aria-hidden="true">
+            <span className="qb-sec-ring qb-sec-ring-1" />
+            <span className="qb-sec-ring qb-sec-ring-2" />
+            <span className="qb-orb qb-orb-emerald-lg" />
+          </div>
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
-              <div className="qb-editorial-head">
-                <span className="qb-kicker">SECURITY ARCHITECTURE</span>
+              <div className="qb-editorial-head" data-reveal>
+                <span className="qb-kicker qb-kicker-emerald">
+                  <span className="qb-kicker-dot" />
+                  SECURITY ARCHITECTURE · ZERO DISK FOOTPRINT
+                </span>
                 <h2>Private by architecture. Read-only by design.</h2>
                 <p>
                   Database URIs stay in encrypted active memory while every query passes strict
@@ -315,7 +382,7 @@ export default function LandingPage() {
                 </p>
               </div>
 
-              <div className="qb-grid-4">
+              <div className="qb-grid-4" data-reveal>
                 {SECURITY_ZONES.map((z, idx) => (
                   <button
                     key={z.tag}
@@ -333,7 +400,7 @@ export default function LandingPage() {
                 ))}
               </div>
 
-              <div className="qb-guard-sheet">
+              <div className="qb-guard-sheet" data-reveal>
                 <div className="qb-guard-head">
                   <ShieldCheck size={15} color="var(--qb-emerald)" />
                   <span>Interactive Query Guardrail Test</span>
@@ -389,15 +456,19 @@ export default function LandingPage() {
           className="qb-section qb-section-tint"
           aria-label="Pricing"
         >
+          <div className="qb-ambient-bg" aria-hidden="true">
+            <span className="qb-orb qb-orb-purple-low" />
+            <span className="qb-orb qb-orb-emerald-low" />
+          </div>
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
-              <div className="qb-editorial-head">
-                <span className="qb-kicker">PLANS</span>
+              <div className="qb-editorial-head" data-reveal>
+                <span className="qb-kicker">PLANS &amp; ACCESS</span>
                 <h2>Simple plans that scale with your workspace.</h2>
                 <p>Installable desktop and mobile web app access included on every plan.</p>
               </div>
 
-              <div className="qb-segmented-row">
+              <div className="qb-segmented-row" data-reveal>
                 <div className="qb-segmented">
                   <button
                     type="button"
@@ -416,7 +487,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <div className="qb-grid-3">
+              <div className="qb-grid-3" data-reveal>
                 <div className="qb-price-card">
                   <div>
                     <span className="qb-card-k">STARTER</span>
@@ -428,14 +499,14 @@ export default function LandingPage() {
                     </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> 1 Private Workspace
+                        <Check size={14} color="var(--qb-emerald)" /> 1 Private Workspace
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Bring Your Own Database &amp;
+                        <Check size={14} color="var(--qb-emerald)" /> Bring Your Own Database &amp;
                         API Key
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Desktop &amp; Mobile App
+                        <Check size={14} color="var(--qb-emerald)" /> Desktop &amp; Mobile App
                       </li>
                     </ul>
                   </div>
@@ -464,13 +535,13 @@ export default function LandingPage() {
                     </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Live Read-Only Postgres + Docs
+                        <Check size={14} color="var(--qb-emerald)" /> Live Read-Only Postgres + Docs
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Scanned PDF OCR &amp; Folders
+                        <Check size={14} color="var(--qb-emerald)" /> Scanned PDF OCR &amp; Folders
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Query History &amp; Audit Logs
+                        <Check size={14} color="var(--qb-emerald)" /> Chat History &amp; Saved Reports
                       </li>
                     </ul>
                   </div>
@@ -493,14 +564,14 @@ export default function LandingPage() {
                     </p>
                     <ul className="qb-price-ul">
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> SSO / SAML &amp; Custom RBAC
+                        <Check size={14} color="var(--qb-emerald)" /> SSO / SAML &amp; Custom RBAC
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Private VPC &amp; Custom
+                        <Check size={14} color="var(--qb-emerald)" /> Private VPC &amp; Custom
                         Models
                       </li>
                       <li>
-                        <Check size={14} color="var(--qb-purple)" /> Dedicated Onboarding &amp; SLA
+                        <Check size={14} color="var(--qb-emerald)" /> Dedicated Onboarding &amp; SLA
                       </li>
                     </ul>
                   </div>
