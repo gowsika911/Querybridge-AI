@@ -1,32 +1,54 @@
-/* Landing Page — Antigravity-Inspired Minimal Editorial Shell + Floating Purple Diamond */
+/* Landing Page — Antigravity-Inspired Single-Page Scroll + Floating Purple Diamond */
 
 .qb-shell {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100dvh;
-  overflow: hidden;
+  min-height: 100dvh;
+  overflow-x: clip;
   position: relative;
+  background: #f8f6ff;
+}
+
+.qb-hero-section {
+  position: relative;
+  min-height: calc(100dvh - 64px);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  scroll-margin-top: 64px;
   background: linear-gradient(180deg, #f6f4fc 0%, var(--qb-purple-tint) 100%);
 }
 
-/* Untouched 3D Purple Diamond / Crystal Background, Balanced Below Header */
+/* Untouched 3D Purple Diamond / Crystal Background, Balanced Inside Hero */
 .qb-diamond-layer {
   position: absolute;
-  top: 48px;
+  top: -16px;
   right: -12px;
-  bottom: -74px;
+  bottom: -56px;
   left: -12px;
   background: url("/assets/hero-bg.png") 78% 27% / cover no-repeat;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000000 84px);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000000 84px);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000000 68px,
+    #000000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000000 68px,
+    #000000 84%,
+    transparent 100%
+  );
   pointer-events: none;
   z-index: 0;
   will-change: transform;
   animation: qbDiamondFloat 6s ease-in-out infinite;
 }
 
-.qb-shell::before {
+.qb-hero-section::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -38,31 +60,20 @@
   );
   pointer-events: none;
   z-index: 1;
-  transition: background 0.25s ease, backdrop-filter 0.25s ease;
 }
 
-/* Clean airy frosted veil when inspecting navbar tabs */
-.qb-shell.is-subpanel::before {
-  background: rgba(250, 249, 255, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-/* Minimal Antigravity-Style Header */
+/* Sticky Antigravity-Style Header */
 .qb-topbar {
   height: 64px;
   flex-shrink: 0;
   width: 100%;
-  position: relative;
-  z-index: 30;
-  background: linear-gradient(
-    180deg,
-    rgba(250, 249, 255, 0.78) 0%,
-    rgba(250, 249, 255, 0.22) 85%,
-    rgba(250, 249, 255, 0) 100%
-  );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(248, 246, 255, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(226, 217, 248, 0.65);
 }
 
 .qb-topbar-inner {
@@ -239,28 +250,77 @@
   font-size: 13.5px;
 }
 
-/* Main Stage */
+/* Main Stage & Scrollable Sections */
 .qb-stage {
-  flex: 1;
-  min-height: 0;
   position: relative;
   z-index: 10;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
+.qb-section {
+  position: relative;
+  scroll-margin-top: 64px;
+  padding: 84px 0;
+  background: #ffffff;
+  border-top: 1px solid #ece5fa;
+}
+
+.qb-section-tint {
+  background: linear-gradient(180deg, #f8f6ff 0%, #f3edfc 100%);
+}
+
 .qb-panel {
   width: 100%;
-  height: 100%;
   max-width: 1380px;
   margin: 0 auto;
-  padding: 12px 40px 28px;
-  overflow-y: auto;
+  padding: 0 40px;
+  position: relative;
+  z-index: 2;
+}
+
+.qb-hero-section .qb-panel {
+  padding-top: 24px;
+  padding-bottom: 36px;
+}
+
+/* Minimal Editorial Footer */
+.qb-footer {
+  border-top: 1px solid #e6dff5;
+  background: #ffffff;
+  padding: 20px 40px;
+}
+
+.qb-footer-inner {
+  max-width: 1380px;
+  margin: 0 auto;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  animation: qbPanelFadeIn 0.2s ease;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--qb-ink-3);
+}
+
+.qb-footer-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.qb-footer-links button {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--qb-purple);
+  cursor: pointer;
+}
+
+.qb-footer-links button:hover {
+  text-decoration: underline;
 }
 
 /* Home Hero */
@@ -846,15 +906,17 @@
 .qb-mobile-dock {
   display: none;
   height: 56px;
-  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--qb-border-subtle);
   padding: 4px 6px;
   justify-content: space-around;
   align-items: center;
-  position: relative;
-  z-index: 30;
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 45;
 }
 
 .qb-dock-btn {
@@ -889,7 +951,10 @@
   .qb-topbar-inner { padding: 0 14px; grid-template-columns: 1fr auto; }
   .qb-top-nav, .qb-hide-sm { display: none; }
   .qb-mobile-dock { display: flex; }
-  .qb-panel { padding: 12px 14px 16px; }
+  .qb-hero-section { min-height: calc(100dvh - 112px); }
+  .qb-section { padding: 52px 0; scroll-margin-top: 56px; }
+  .qb-panel { padding: 0 14px; }
+  .qb-footer { padding: 20px 14px 76px; }
   .qb-hero-title { font-size: 32px; margin-bottom: 10px; }
   .qb-hero-sub { font-size: 13.5px; margin-bottom: 16px; }
   .qb-role-row p, .qb-price-desc { display: none; }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, CreditCard, Home, LayoutGrid, Shield, ShieldCheck, User, X } from 'lucide-react'
 import {
@@ -20,8 +20,10 @@ export default function LandingPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialTab = searchParams.get('tab')
-  const panel = ['home', 'flow', 'security', 'pricing'].includes(initialTab) ? initialTab : 'home'
-  const setPanel = (id) => setSearchParams(id === 'home' ? {} : { tab: id })
+  const [activeSection, setActiveSection] = useState(
+    initialTab && ['home', 'flow', 'security', 'pricing'].includes(initialTab) ? initialTab : 'home'
+  )
+  const sectionRefs = useRef({})
   const [deptIdx, setDeptIdx] = useState(0)
   const [roleIdx, setRoleIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)
@@ -33,6 +35,49 @@ export default function LandingPage() {
   const [billing, setBilling] = useState('m')
   const [pwaOpen, setPwaOpen] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
+
+  function scrollToSection(id, updateQuery = true) {
+    const target = sectionRefs.current[id]
+    setActiveSection(id)
+    if (updateQuery) {
+      setSearchParams(id === 'home' ? {} : { tab: id }, { replace: true })
+    }
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (tab && ['home', 'flow', 'security', 'pricing'].includes(tab)) {
+      const target = sectionRefs.current[tab]
+      if (target) {
+        requestAnimationFrame(() => {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        })
+      }
+    }
+  }, [searchParams])
+
+  useEffect(() => {
+    const nodes = NAV_ITEMS.map((item) => sectionRefs.current[item.id]).filter(Boolean)
+    if (!nodes.length || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)
+        if (visible[0]?.target?.id) {
+          setActiveSection(visible[0].target.id)
+        }
+      },
+      { rootMargin: '-32% 0px -48% 0px', threshold: [0.1, 0.35, 0.6] }
+    )
+
+    nodes.forEach((node) => observer.observe(node))
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const onBeforeInstall = (e) => {
@@ -77,14 +122,11 @@ export default function LandingPage() {
   const selectedRole = activeRoles[roleIdx] || activeRoles[0]
 
   return (
-    <div className={`qb-shell ${panel !== 'home' ? 'is-subpanel' : ''}`}>
-      {/* Floating 3D Purple Diamond / Crystal Background (Untouched) */}
-      <div className="qb-diamond-layer" aria-hidden="true" />
-
+    <div className="qb-shell">
       <header className="qb-topbar">
         <div className="qb-topbar-inner">
           <div className="qb-topbar-left">
-            <button type="button" className="qb-brand" onClick={() => setPanel('home')}>
+            <button type="button" className="qb-brand" onClick={() => scrollToSection('home')}>
               <img src="/assets/logo.svg" alt="QueryBridge AI" />
               <span>QueryBridge AI</span>
             </button>
@@ -95,8 +137,8 @@ export default function LandingPage() {
               <button
                 key={id}
                 type="button"
-                className={`qb-top-nav-btn ${panel === id ? 'active' : ''}`}
-                onClick={() => setPanel(id)}
+                className={`qb-top-nav-btn ${activeSection === id ? 'active' : ''}`}
+                onClick={() => scrollToSection(id)}
               >
                 {label}
               </button>
@@ -123,8 +165,17 @@ export default function LandingPage() {
       </header>
 
       <main className="qb-stage">
-        {panel === 'home' && (
-          <section className="qb-panel" aria-label="Overview">
+        <section
+          id="home"
+          ref={(el) => {
+            sectionRefs.current.home = el
+          }}
+          className="qb-hero-section"
+          aria-label="Overview"
+        >
+          {/* Floating 3D Purple Diamond / Crystal Background (Hero Section) */}
+          <div className="qb-diamond-layer" aria-hidden="true" />
+          <div className="qb-panel">
             <div className="qb-home-wrap">
               <div className="qb-home-hero">
                 <div className="qb-eyebrow">
@@ -157,11 +208,18 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
 
-        {panel === 'flow' && (
-          <section className="qb-panel" aria-label="Features">
+        <section
+          id="flow"
+          ref={(el) => {
+            sectionRefs.current.flow = el
+          }}
+          className="qb-section qb-section-tint"
+          aria-label="Features"
+        >
+          <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head">
                 <span className="qb-kicker">WORKFLOWS</span>
@@ -235,11 +293,18 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
 
-        {panel === 'security' && (
-          <section className="qb-panel" aria-label="Security">
+        <section
+          id="security"
+          ref={(el) => {
+            sectionRefs.current.security = el
+          }}
+          className="qb-section"
+          aria-label="Security"
+        >
+          <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head">
                 <span className="qb-kicker">SECURITY ARCHITECTURE</span>
@@ -313,11 +378,18 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
 
-        {panel === 'pricing' && (
-          <section className="qb-panel" aria-label="Pricing">
+        <section
+          id="pricing"
+          ref={(el) => {
+            sectionRefs.current.pricing = el
+          }}
+          className="qb-section qb-section-tint"
+          aria-label="Pricing"
+        >
+          <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head">
                 <span className="qb-kicker">PLANS</span>
@@ -443,8 +515,22 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
+
+        <footer className="qb-footer">
+          <div className="qb-footer-inner">
+            <span>QueryBridge AI · Read-Only SQL &amp; Private Document Workspace</span>
+            <div className="qb-footer-links">
+              <button type="button" onClick={() => goToAuth('login')}>
+                Sign In
+              </button>
+              <button type="button" onClick={() => goToAuth('register')}>
+                Create Account
+              </button>
+            </div>
+          </div>
+        </footer>
       </main>
 
       <nav className="qb-mobile-dock" aria-label="Mobile Navigation">
@@ -452,8 +538,8 @@ export default function LandingPage() {
           <button
             key={id}
             type="button"
-            className={`qb-dock-btn ${panel === id ? 'active' : ''}`}
-            onClick={() => setPanel(id)}
+            className={`qb-dock-btn ${activeSection === id ? 'active' : ''}`}
+            onClick={() => scrollToSection(id)}
           >
             <Icon size={17} />
             <span>{label}</span>
