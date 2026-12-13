@@ -61,6 +61,7 @@ export default function LandingPage() {
   const [scrollPct, setScrollPct] = useState(0)
   const sectionRefs = useRef({})
   const didMountScrollRef = useRef(false)
+  const pricingVisibleRef = useRef(false)
   const [secIdx, setSecIdx] = useState(0)
   const [sqlInput, setSqlInput] = useState(SECURITY_PILLARS[0].sample)
   const [sqlResult, setSqlResult] = useState({
@@ -68,7 +69,7 @@ export default function LandingPage() {
     msg: 'Allowed — read-only SELECT verified (50-row safety limit).',
   })
   const [billing, setBilling] = useState('m')
-  const [pricingSprinkled, setPricingSprinkled] = useState(false)
+  const [pricingBurstKey, setPricingBurstKey] = useState(0)
   const [pwaOpen, setPwaOpen] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
 
@@ -142,8 +143,13 @@ export default function LandingPage() {
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.target?.id === 'pricing') {
-            setPricingSprinkled(true)
+          if (entry.target?.id === 'pricing') {
+            if (entry.isIntersecting && !pricingVisibleRef.current) {
+              pricingVisibleRef.current = true
+              setPricingBurstKey((k) => k + 1)
+            } else if (!entry.isIntersecting) {
+              pricingVisibleRef.current = false
+            }
           }
         })
         const visible = entries
@@ -485,8 +491,8 @@ export default function LandingPage() {
             <span className="qb-orb qb-orb-purple-low" />
             <span className="qb-orb qb-orb-emerald-low" />
           </div>
-          {pricingSprinkled && (
-            <div className="qb-sprinkles-stage" aria-hidden="true">
+          {pricingBurstKey > 0 && (
+            <div key={pricingBurstKey} className="qb-sprinkles-stage" aria-hidden="true">
               {PRICING_SPRINKLES.map((sp) => (
                 <span
                   key={sp.id}
