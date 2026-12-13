@@ -2,7 +2,9 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowUp,
+  Check,
   ChevronRight,
+  Copy,
   Database,
   FileSpreadsheet,
   FileText,
@@ -42,6 +44,19 @@ export default function ChatPage() {
 
   const [input, setInput] = useState('')
   const [plusOpen, setPlusOpen] = useState(false)
+  const [copiedKey, setCopiedKey] = useState('')
+
+  async function handleCopyText(key, text) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedKey(key)
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? '' : cur))
+      }, 1600)
+    } catch {
+      // Clipboard API unavailable in restricted contexts
+    }
+  }
 
   const rawName = (userEmail || 'Gowsika').split('@')[0]
   const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1)
@@ -319,11 +334,30 @@ export default function ChatPage() {
                         <summary>
                           <ChevronRight size={14} /> View read-only SQL
                         </summary>
-                        <div className="chat-sql-block">{m.sql}</div>
+                        <div className="chat-sql-wrap">
+                          <div className="chat-sql-block">{m.sql}</div>
+                          <button
+                            type="button"
+                            className={`chat-sql-copy ${copiedKey === `sql-${idx}` ? 'copied' : ''}`}
+                            onClick={() => handleCopyText(`sql-${idx}`, m.sql)}
+                            aria-label="Copy SQL query"
+                          >
+                            {copiedKey === `sql-${idx}` ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedKey === `sql-${idx}` ? 'Copied SQL' : 'Copy SQL'}</span>
+                          </button>
+                        </div>
                       </details>
                     )}
 
                     <div className="chat-msg-actions">
+                      <button
+                        type="button"
+                        className={`chat-save-btn ${copiedKey === `ans-${idx}` ? 'copied' : ''}`}
+                        onClick={() => handleCopyText(`ans-${idx}`, m.text)}
+                      >
+                        {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
+                      </button>
                       <button
                         type="button"
                         className="chat-save-btn"

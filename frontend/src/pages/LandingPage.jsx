@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
+  ArrowDown,
   Check,
   ChevronDown,
   CreditCard,
@@ -76,6 +77,10 @@ export default function LandingPage() {
   const [useCaseOpen, setUseCaseOpen] = useState(false)
   const [pricingBurstKey, setPricingBurstKey] = useState(0)
   const [pwaOpen, setPwaOpen] = useState(false)
+  const [salesOpen, setSalesOpen] = useState(false)
+  const [salesEmail, setSalesEmail] = useState('')
+  const [salesTeam, setSalesTeam] = useState('10-50 seats')
+  const [salesSent, setSalesSent] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
 
   useEffect(() => {
@@ -380,6 +385,14 @@ export default function LandingPage() {
                     Install App
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="qb-scroll-cue"
+                  onClick={() => scrollToSection('flow')}
+                >
+                  <span>Scroll to explore</span>
+                  <ArrowDown size={13} />
+                </button>
               </div>
             </div>
           </div>
@@ -652,7 +665,10 @@ export default function LandingPage() {
                     type="button"
                     className="qb-btn qb-btn-outline"
                     style={{ width: '100%' }}
-                    onClick={() => goToAuth('register')}
+                    onClick={() => {
+                      setSalesSent(false)
+                      setSalesOpen(true)
+                    }}
                   >
                     Contact Sales
                   </button>
@@ -694,6 +710,93 @@ export default function LandingPage() {
           <span>Sign In</span>
         </button>
       </nav>
+
+      {salesOpen && (
+        <div
+          className="qb-modal-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enterprise Workspace Inquiry"
+          onClick={() => setSalesOpen(false)}
+        >
+          <div className="qb-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="qb-dialog-banner">
+              <div>
+                <h3>Enterprise Workspace Inquiry</h3>
+                <p>Private VPC, SSO/SAML &amp; custom read-only SLAs</p>
+              </div>
+              <button
+                type="button"
+                className="qb-btn qb-btn-outline"
+                style={{ height: 30, padding: '0 10px' }}
+                onClick={() => setSalesOpen(false)}
+                aria-label="Close sales modal"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="qb-dialog-body">
+              {salesSent ? (
+                <div className="qb-sales-ok">
+                  <strong>Request recorded for {salesEmail}</strong>
+                  <p>
+                    Our solutions team will follow up with Private VPC and custom Postgres read-only
+                    deployment options for your workspace.
+                  </p>
+                  <button
+                    type="button"
+                    className="qb-btn qb-btn-primary"
+                    style={{ width: '100%' }}
+                    onClick={() => setSalesOpen(false)}
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                <form
+                  className="qb-sales-form"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (!salesEmail.trim()) return
+                    setSalesSent(true)
+                  }}
+                >
+                  <label>
+                    <span>Work Email</span>
+                    <input
+                      type="email"
+                      required
+                      value={salesEmail}
+                      onChange={(e) => setSalesEmail(e.target.value)}
+                      placeholder="security@company.com"
+                    />
+                  </label>
+                  <label>
+                    <span>Team Size</span>
+                    <select value={salesTeam} onChange={(e) => setSalesTeam(e.target.value)}>
+                      <option value="10-50 seats">10-50 seats</option>
+                      <option value="50-250 seats">50-250 seats</option>
+                      <option value="250+ seats">250+ seats</option>
+                    </select>
+                  </label>
+                  <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                    <button type="submit" className="qb-btn qb-btn-primary" style={{ flex: 1 }}>
+                      Request Architecture Call →
+                    </button>
+                    <button
+                      type="button"
+                      className="qb-btn qb-btn-outline"
+                      onClick={() => setSalesOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {pwaOpen && (
         <div

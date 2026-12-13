@@ -246,9 +246,13 @@
   color: var(--qb-purple);
 }
 
-.chat-sql-block {
+.chat-sql-wrap {
+  position: relative;
   margin-top: 8px;
-  padding: 11px 14px;
+}
+
+.chat-sql-block {
+  padding: 11px 78px 11px 14px;
   border-radius: 10px;
   background: #f7f4fc;
   border: 1px solid #e5dcf7;
@@ -258,10 +262,41 @@
   overflow-x: auto;
 }
 
+.chat-sql-copy {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid #dfd6f8;
+  background: #ffffff;
+  color: var(--qb-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-sql-copy:hover,
+.chat-sql-copy.copied {
+  border-color: var(--qb-emerald-border);
+  color: var(--qb-emerald);
+}
+
 .chat-msg-actions {
   display: flex;
   justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 2px;
+}
+
+.chat-save-btn.copied {
+  border-color: var(--qb-emerald-border);
+  background: var(--qb-emerald-soft);
+  color: var(--qb-emerald);
 }
 
 .chat-save-btn {
@@ -489,10 +524,13 @@
 
 @media (max-width: 720px) {
   .chat-feed {
-    padding: 14px 14px 8px;
+    padding: 14px 12px 8px;
   }
   .chat-composer-shell {
     padding: 6px 12px 12px;
+  }
+  .chat-plus-popover {
+    width: min(320px, calc(100vw - 24px));
   }
   .chat-guard-note {
     display: none;

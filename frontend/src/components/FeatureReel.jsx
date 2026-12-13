@@ -28,17 +28,24 @@ const SCENE_DURATION_MS = 4000
 export default function FeatureReel() {
   const [sceneIdx, setSceneIdx] = useState(0)
   const [playing, setPlaying] = useState(true)
+  const [hovered, setHovered] = useState(false)
+  const isRunning = playing && !hovered
 
   useEffect(() => {
-    if (!playing) return undefined
+    if (!isRunning) return undefined
     const timer = window.setInterval(() => {
       setSceneIdx((prev) => (prev + 1) % SCENES.length)
     }, SCENE_DURATION_MS)
     return () => window.clearInterval(timer)
-  }, [playing])
+  }, [isRunning])
 
   return (
-    <div className="fr-shell" data-reveal>
+    <div
+      className="fr-shell"
+      data-reveal
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
       <div className="fr-topbar">
         <div className="fr-chrome-left">
           <div className="fr-dots" aria-hidden="true">
@@ -50,9 +57,9 @@ export default function FeatureReel() {
         </div>
 
         <div className="fr-chrome-right">
-          <span className={`fr-loop-pill ${playing ? 'live' : ''}`}>
+          <span className={`fr-loop-pill ${isRunning ? 'live' : ''}`}>
             <span className="fr-loop-dot" />
-            <span>{playing ? 'AUTO-PLAY REEL' : 'PAUSED'}</span>
+            <span>{isRunning ? 'AUTO-PLAY REEL' : hovered && playing ? 'HOVER PAUSED' : 'PAUSED'}</span>
           </span>
           <button
             type="button"
@@ -296,8 +303,8 @@ export default function FeatureReel() {
               </div>
               <span className="fr-step-bar">
                 <span
-                  key={`${sceneIdx}-${playing}`}
-                  className={`fr-step-fill ${isActive && playing ? 'animating' : isActive ? 'paused' : ''}`}
+                  key={`${sceneIdx}-${isRunning}`}
+                  className={`fr-step-fill ${isActive && isRunning ? 'animating' : isActive ? 'paused' : ''}`}
                 />
               </span>
             </button>

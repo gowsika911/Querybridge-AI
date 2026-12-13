@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Trash2,
   Upload,
   Users,
   Lock,
@@ -45,6 +46,9 @@ export default function WorkspaceShell({ children }) {
     startNewChat,
     openThread,
     uploadFile,
+    deleteThread,
+    removeDocument,
+    removeArtifact,
     signOut,
   } = useWorkspace()
 
@@ -167,22 +171,41 @@ export default function WorkspaceShell({ children }) {
 
         {!collapsed && <div className="ws-sb-sec">Recents</div>}
         <div className="ws-sb-list">
-          {threads.map((thr) => {
-            const IconComp = THREAD_ICONS[thr.id] || MessageSquare
-            const isActive = location.pathname === '/chat' && activeThreadId === thr.id
-            return (
-              <button
-                key={thr.id}
-                type="button"
-                className={`ws-sb-thread ${isActive ? 'active' : ''}`}
-                onClick={() => handleOpenThread(thr.id)}
-                title={thr.title}
-              >
-                <IconComp size={14} className="ws-sb-thread-ico" />
-                {!collapsed && <span className="ws-sb-thread-title">{thr.title}</span>}
-              </button>
-            )
-          })}
+          {threads.length ? (
+            threads.map((thr) => {
+              const IconComp = THREAD_ICONS[thr.id] || MessageSquare
+              const isActive = location.pathname === '/chat' && activeThreadId === thr.id
+              return (
+                <div key={thr.id} className={`ws-sb-thread-wrap ${isActive ? 'active' : ''}`}>
+                  <button
+                    type="button"
+                    className={`ws-sb-thread ${isActive ? 'active' : ''}`}
+                    onClick={() => handleOpenThread(thr.id)}
+                    title={thr.title}
+                  >
+                    <IconComp size={14} className="ws-sb-thread-ico" />
+                    {!collapsed && <span className="ws-sb-thread-title">{thr.title}</span>}
+                  </button>
+                  {!collapsed && (
+                    <button
+                      type="button"
+                      className="ws-sb-thread-del"
+                      title={`Delete ${thr.title}`}
+                      aria-label={`Delete ${thr.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        deleteThread(thr.id)
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+              )
+            })
+          ) : (
+            !collapsed && <span className="ws-sb-empty">No recent chats yet</span>
+          )}
         </div>
 
         <div className="ws-sb-foot">
@@ -307,17 +330,32 @@ export default function WorkspaceShell({ children }) {
                 <span>Indexed Knowledge Files ({documents.length})</span>
               </div>
               <div className="ws-drawer-list">
-                {documents.map((doc) => (
-                  <div key={doc.name} className="ws-drawer-row">
-                    <div className="ws-drawer-row-main">
-                      <strong>{doc.name}</strong>
-                      <span>
-                        {doc.scope} · {doc.parser}
-                      </span>
+                {documents.length ? (
+                  documents.map((doc) => (
+                    <div key={doc.name} className="ws-drawer-row">
+                      <div className="ws-drawer-row-main">
+                        <strong>{doc.name}</strong>
+                        <span>
+                          {doc.scope} · {doc.parser}
+                        </span>
+                      </div>
+                      <div className="ws-drawer-row-actions">
+                        <span className="ws-drawer-badge">{doc.status}</span>
+                        <button
+                          type="button"
+                          className="ws-drawer-del"
+                          aria-label={`Remove ${doc.name}`}
+                          title="Remove file"
+                          onClick={() => removeDocument(doc.name)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
-                    <span className="ws-drawer-badge">{doc.status}</span>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <div className="ws-drawer-empty">No indexed files in workspace yet.</div>
+                )}
               </div>
 
               <div className="ws-drawer-sec">
@@ -325,25 +363,40 @@ export default function WorkspaceShell({ children }) {
                 <span>Saved Output Folders ({artifacts.length})</span>
               </div>
               <div className="ws-drawer-list">
-                {artifacts.map((art) => (
-                  <div key={art.id} className="ws-drawer-row">
-                    <div className="ws-drawer-row-main">
-                      <strong>{art.name}</strong>
-                      <span>{art.note}</span>
+                {artifacts.length ? (
+                  artifacts.map((art) => (
+                    <div key={art.id} className="ws-drawer-row">
+                      <div className="ws-drawer-row-main">
+                        <strong>{art.name}</strong>
+                        <span>{art.note}</span>
+                      </div>
+                      <div className="ws-drawer-row-actions">
+                        <button
+                          type="button"
+                          className="ws-drawer-open"
+                          onClick={() => {
+                            setFilesDrawerOpen(false)
+                            handleOpenThread(art.threadId)
+                          }}
+                        >
+                          <span>Open</span>
+                          <ArrowRight size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-drawer-del"
+                          aria-label={`Remove ${art.name}`}
+                          title="Remove export"
+                          onClick={() => removeArtifact(art.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className="ws-drawer-open"
-                      onClick={() => {
-                        setFilesDrawerOpen(false)
-                        handleOpenThread(art.threadId)
-                      }}
-                    >
-                      <span>Open</span>
-                      <ArrowRight size={12} />
-                    </button>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <div className="ws-drawer-empty">No saved exports yet.</div>
+                )}
               </div>
             </div>
           </aside>

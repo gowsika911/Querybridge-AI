@@ -679,6 +679,39 @@
   flex-wrap: wrap;
 }
 
+.qb-scroll-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 26px;
+  padding: 5px 12px 5px 14px;
+  border-radius: var(--qb-radius-pill);
+  border: 1px solid rgba(208, 194, 245, 0.8);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--qb-ink-2);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.qb-scroll-cue svg {
+  color: var(--qb-emerald);
+  animation: qbCueBounce 2s ease-in-out infinite;
+}
+
+.qb-scroll-cue:hover {
+  color: var(--qb-purple);
+  border-color: var(--qb-purple-light);
+  transform: translateY(1px);
+}
+
+@keyframes qbCueBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+
 /* Antigravity Editorial Sections — Aligned Rhythm */
 .qb-editorial-wrap {
   width: 100%;
@@ -1417,6 +1450,53 @@
 
 .qb-dialog-body {
   padding: 20px 22px;
+}
+
+.qb-sales-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.qb-sales-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--qb-ink);
+}
+
+.qb-sales-form input,
+.qb-sales-form select {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #dfd6f8;
+  background: #f8f6ff;
+  color: var(--qb-ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.qb-sales-form input:focus,
+.qb-sales-form select:focus {
+  border-color: var(--qb-purple-2);
+  background: #ffffff;
+}
+
+.qb-sales-ok strong {
+  display: block;
+  font-size: 14px;
+  color: var(--qb-emerald);
+  margin-bottom: 6px;
+}
+
+.qb-sales-ok p {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--qb-ink-2);
 }
 
 /* Mobile Dock */

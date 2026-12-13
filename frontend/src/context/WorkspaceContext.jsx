@@ -299,6 +299,22 @@ export function WorkspaceProvider({ children }) {
     ])
   }
 
+  function deleteThread(id) {
+    setThreads((prev) => prev.filter((t) => t.id !== id))
+    if (activeThreadId === id) {
+      setActiveThreadId('')
+      setLockedThread(false)
+    }
+  }
+
+  function removeDocument(name) {
+    setDocuments((prev) => prev.filter((doc) => doc.name !== name))
+  }
+
+  function removeArtifact(id) {
+    setArtifacts((prev) => prev.filter((art) => art.id !== id))
+  }
+
   function signOut() {
     sessionStorage.removeItem('access_token')
     sessionStorage.removeItem('user')
@@ -340,6 +356,9 @@ export function WorkspaceProvider({ children }) {
         sendQuestion,
         uploadFile,
         saveArtifact,
+        deleteThread,
+        removeDocument,
+        removeArtifact,
         signOut,
       }}
     >
