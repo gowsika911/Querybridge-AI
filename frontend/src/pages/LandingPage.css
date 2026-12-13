@@ -600,6 +600,44 @@
   flex-shrink: 0;
 }
 
+/* One-Shot Celebratory Sprinkles Burst on Pricing Section */
+.qb-sprinkles-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.qb-sprinkle {
+  position: absolute;
+  top: -16px;
+  border-radius: 999px;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation-name: qbSprinkleFall;
+  animation-timing-function: cubic-bezier(0.22, 0.72, 0.36, 1);
+  animation-fill-mode: forwards;
+}
+
+@keyframes qbSprinkleFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.7);
+  }
+  12% {
+    opacity: 0.95;
+    transform: translate3d(calc(var(--sp-dx, 14px) * 0.25), 55px, 0) rotate(45deg) scale(1);
+  }
+  75% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--sp-dx, 14px), 340px, 0) rotate(var(--sp-rot, 180deg)) scale(0.85);
+  }
+}
+
 .qb-editorial-head h2 {
   margin: 0;
   font-size: clamp(24px, 3vw, 34px);

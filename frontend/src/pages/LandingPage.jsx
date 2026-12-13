@@ -24,6 +24,33 @@ const NAV_ITEMS = [
   { id: 'pricing', label: 'Pricing', Icon: CreditCard },
 ]
 
+const PRICING_SPRINKLES = [
+  { id: 1, x: '6%', d: '0.02s', t: '1.9s', dx: '-18px', r: '190deg', w: 9, h: 4, c: '#8538E8' },
+  { id: 2, x: '11%', d: '0.16s', t: '2.2s', dx: '14px', r: '-210deg', w: 6, h: 6, c: '#10B981' },
+  { id: 3, x: '16%', d: '0.08s', t: '1.8s', dx: '22px', r: '160deg', w: 10, h: 4, c: '#6929C4' },
+  { id: 4, x: '21%', d: '0.24s', t: '2.3s', dx: '-12px', r: '240deg', w: 7, h: 7, c: '#C4B5FD' },
+  { id: 5, x: '26%', d: '0.05s', t: '2.0s', dx: '-24px', r: '-180deg', w: 9, h: 4, c: '#34D399' },
+  { id: 6, x: '31%', d: '0.28s', t: '2.1s', dx: '18px', r: '220deg', w: 8, h: 4, c: '#8538E8' },
+  { id: 7, x: '36%', d: '0.11s', t: '1.85s', dx: '-10px', r: '150deg', w: 6, h: 6, c: '#10B981' },
+  { id: 8, x: '41%', d: '0.32s', t: '2.35s', dx: '26px', r: '-260deg', w: 10, h: 4, c: '#6929C4' },
+  { id: 9, x: '45%', d: '0.06s', t: '2.05s', dx: '-16px', r: '180deg', w: 6, h: 6, c: '#A78BFA' },
+  { id: 10, x: '50%', d: '0.21s', t: '1.95s', dx: '12px', r: '-170deg', w: 9, h: 4, c: '#10B981' },
+  { id: 11, x: '54%', d: '0.14s', t: '2.25s', dx: '-22px', r: '210deg', w: 7, h: 7, c: '#8538E8' },
+  { id: 12, x: '59%', d: '0.29s', t: '1.9s', dx: '20px', r: '-200deg', w: 10, h: 4, c: '#34D399' },
+  { id: 13, x: '64%', d: '0.04s', t: '2.15s', dx: '-14px', r: '175deg', w: 6, h: 6, c: '#6929C4' },
+  { id: 14, x: '69%', d: '0.25s', t: '2.4s', dx: '24px', r: '-230deg', w: 9, h: 4, c: '#C4B5FD' },
+  { id: 15, x: '74%', d: '0.09s', t: '1.85s', dx: '-20px', r: '200deg', w: 8, h: 4, c: '#10B981' },
+  { id: 16, x: '79%', d: '0.34s', t: '2.1s', dx: '16px', r: '-190deg', w: 6, h: 6, c: '#8538E8' },
+  { id: 17, x: '84%', d: '0.13s', t: '2.3s', dx: '-18px', r: '220deg', w: 10, h: 4, c: '#6929C4' },
+  { id: 18, x: '89%', d: '0.22s', t: '1.95s', dx: '14px', r: '-240deg', w: 7, h: 7, c: '#34D399' },
+  { id: 19, x: '94%', d: '0.07s', t: '2.2s', dx: '-24px', r: '165deg', w: 9, h: 4, c: '#A78BFA' },
+  { id: 20, x: '19%', d: '0.38s', t: '2.25s', dx: '18px', r: '215deg', w: 6, h: 6, c: '#10B981' },
+  { id: 21, x: '48%', d: '0.41s', t: '2.1s', dx: '-20px', r: '-175deg', w: 8, h: 4, c: '#8538E8' },
+  { id: 22, x: '72%', d: '0.36s', t: '2.35s', dx: '22px', r: '250deg', w: 6, h: 6, c: '#6929C4' },
+  { id: 23, x: '86%', d: '0.42s', t: '2.0s', dx: '-16px', r: '-210deg', w: 9, h: 4, c: '#10B981' },
+  { id: 24, x: '33%', d: '0.44s', t: '2.2s', dx: '16px', r: '185deg', w: 6, h: 6, c: '#34D399' },
+]
+
 export default function LandingPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -41,6 +68,7 @@ export default function LandingPage() {
     msg: 'Allowed — read-only SELECT verified (50-row safety limit).',
   })
   const [billing, setBilling] = useState('m')
+  const [pricingSprinkled, setPricingSprinkled] = useState(false)
   const [pwaOpen, setPwaOpen] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
 
@@ -113,6 +141,11 @@ export default function LandingPage() {
 
     const observer = new IntersectionObserver(
       (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.target?.id === 'pricing') {
+            setPricingSprinkled(true)
+          }
+        })
         const visible = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio)
@@ -452,6 +485,26 @@ export default function LandingPage() {
             <span className="qb-orb qb-orb-purple-low" />
             <span className="qb-orb qb-orb-emerald-low" />
           </div>
+          {pricingSprinkled && (
+            <div className="qb-sprinkles-stage" aria-hidden="true">
+              {PRICING_SPRINKLES.map((sp) => (
+                <span
+                  key={sp.id}
+                  className="qb-sprinkle"
+                  style={{
+                    left: sp.x,
+                    width: sp.w,
+                    height: sp.h,
+                    background: sp.c,
+                    animationDelay: sp.d,
+                    animationDuration: sp.t,
+                    '--sp-dx': sp.dx,
+                    '--sp-rot': sp.r,
+                  }}
+                />
+              ))}
+            </div>
+          )}
           <div className="qb-panel">
             <div className="qb-editorial-wrap">
               <div className="qb-editorial-head" data-reveal>
