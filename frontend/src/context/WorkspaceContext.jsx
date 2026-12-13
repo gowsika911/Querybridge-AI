@@ -88,12 +88,6 @@ const INITIAL_DOCS = [
   { name: 'HR_Policy_2026.docx', scope: 'General RLS', parser: 'python-docx · 12 chunks', status: 'Indexed' },
 ]
 
-const INITIAL_EVENTS = [
-  { id: 1, time: '12:41:08', event: 'QUERY_OK', route: 'SQL', scope: 'Zone 3 RO', status: 'ok', latency: '340 ms' },
-  { id: 2, time: '12:38:52', event: 'QUERY_OK', route: 'HYBRID', scope: 'Zone 2 + 3', status: 'ok', latency: '440 ms' },
-  { id: 3, time: '12:34:19', event: 'SQL_AST_GUARD', route: 'SQL', scope: 'Zone 3 RO', status: 'blocked', latency: '4 ms' },
-]
-
 function buildSmartReply(question) {
   const low = question.toLowerCase()
   if (/employee|staff|headcount|people|team|hr|dept|department/.test(low)) {
@@ -146,12 +140,12 @@ export function WorkspaceProvider({ children }) {
   const [connected, setConnected] = useState(false)
   const [lockedThread, setLockedThread] = useState(false)
   const [supabaseGateOpen, setSupabaseGateOpen] = useState(false)
+  const [filesDrawerOpen, setFilesDrawerOpen] = useState(false)
 
   const [threads, setThreads] = useState(INITIAL_THREADS)
   const [activeThreadId, setActiveThreadId] = useState('')
   const [artifacts, setArtifacts] = useState(INITIAL_ARTIFACTS)
   const [documents, setDocuments] = useState(INITIAL_DOCS)
-  const [auditEvents, setAuditEvents] = useState(INITIAL_EVENTS)
 
   const hasSupabase = Boolean(dbUri.trim()) || isDemo
   const hasLiveDb = Boolean(liveDbUri.trim()) || isDemo
@@ -192,18 +186,6 @@ export function WorkspaceProvider({ children }) {
     setApiKey('')
     setConnected(false)
     setLockedThread(true)
-    setAuditEvents((prev) => [
-      {
-        id: Date.now(),
-        time: new Date().toTimeString().slice(0, 8),
-        event: 'DISCONNECT',
-        route: '-',
-        scope: 'Zone 0 RAM',
-        status: 'ok',
-        latency: '8 ms',
-      },
-      ...prev,
-    ])
   }
 
   function startNewChat() {
@@ -272,18 +254,6 @@ export function WorkspaceProvider({ children }) {
     setThreads((prev) =>
       prev.map((t) => (t.id === targetId ? { ...t, messages: [...t.messages, reply] } : t))
     )
-    setAuditEvents((prev) => [
-      {
-        id: Date.now(),
-        time: new Date().toTimeString().slice(0, 8),
-        event: 'QUERY_OK',
-        route: reply.route || 'HYBRID',
-        scope: 'Zone 2 + 3',
-        status: 'ok',
-        latency: '385 ms',
-      },
-      ...prev,
-    ])
   }
 
   async function uploadFile(file, scope = 'confidential') {
@@ -313,18 +283,6 @@ export function WorkspaceProvider({ children }) {
       },
       ...prev,
     ])
-    setAuditEvents((prev) => [
-      {
-        id: Date.now(),
-        time: new Date().toTimeString().slice(0, 8),
-        event: 'UPLOAD_DOC',
-        route: 'VECTOR',
-        scope,
-        status: 'ok',
-        latency: '620 ms',
-      },
-      ...prev,
-    ])
     return true
   }
 
@@ -351,6 +309,7 @@ export function WorkspaceProvider({ children }) {
     setConnected(false)
     setLockedThread(false)
     setSupabaseGateOpen(false)
+    setFilesDrawerOpen(false)
   }
 
   return (
@@ -366,12 +325,13 @@ export function WorkspaceProvider({ children }) {
         lockedThread,
         supabaseGateOpen,
         setSupabaseGateOpen,
+        filesDrawerOpen,
+        setFilesDrawerOpen,
         threads,
         activeThreadId,
         messages,
         artifacts,
         documents,
-        auditEvents,
         userEmail: getUserEmail(),
         connectSession,
         disconnectDb,

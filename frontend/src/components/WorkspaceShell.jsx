@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
+  ArrowRight,
   Database,
+  FileText,
   FolderOpen,
   LogOut,
   Menu,
@@ -9,8 +11,10 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Upload,
   Users,
   Lock,
+  X,
 } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext'
 import './WorkspaceShell.css'
@@ -32,15 +36,37 @@ export default function WorkspaceShell({ children }) {
     threads,
     activeThreadId,
     userEmail,
+    artifacts,
+    documents,
     supabaseGateOpen,
     setSupabaseGateOpen,
+    filesDrawerOpen,
+    setFilesDrawerOpen,
     startNewChat,
     openThread,
+    uploadFile,
     signOut,
   } = useWorkspace()
 
+  const drawerFileRef = useRef(null)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+
+  function handleDrawerUploadTrigger() {
+    if (!hasSupabase) {
+      setFilesDrawerOpen(false)
+      setSupabaseGateOpen(true)
+      return
+    }
+    drawerFileRef.current?.click()
+  }
+
+  async function handleDrawerFileSelect(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    await uploadFile(file, 'confidential')
+  }
 
   function handleNewChat() {
     startNewChat()
@@ -127,11 +153,11 @@ export default function WorkspaceShell({ children }) {
           </button>
           <button
             type="button"
-            className={`ws-sb-item ${location.pathname === '/files' ? 'active' : ''}`}
+            className={`ws-sb-item ${filesDrawerOpen ? 'active' : ''}`}
             title="Files"
             onClick={() => {
               setMobileOpen(false)
-              navigate('/files')
+              setFilesDrawerOpen(true)
             }}
           >
             <FolderOpen size={15} />
@@ -221,6 +247,108 @@ export default function WorkspaceShell({ children }) {
 
         <div className="ws-body">{children}</div>
       </div>
+
+      {filesDrawerOpen && (
+        <div
+          className="ws-drawer-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Files and Output Folders"
+          onClick={() => setFilesDrawerOpen(false)}
+        >
+          <aside className="ws-drawer" onClick={(e) => e.stopPropagation()}>
+            <input
+              ref={drawerFileRef}
+              type="file"
+              style={{ display: 'none' }}
+              accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
+              onChange={handleDrawerFileSelect}
+            />
+
+            <div className="ws-drawer-head">
+              <div>
+                <h3>Files &amp; Output Folders</h3>
+                <p>Uploaded docs and saved reports inside your private workspace.</p>
+              </div>
+              <button
+                type="button"
+                className="ws-drawer-x"
+                aria-label="Close files drawer"
+                onClick={() => setFilesDrawerOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="ws-drawer-upload">
+              <div>
+                <strong>
+                  {hasSupabase ? 'Upload PDF, Word, Excel or CSV' : 'Upload Storage Required'}
+                </strong>
+                <span>
+                  {connected && !hasSupabase
+                    ? 'You connected a Data DB only. Connect an empty Supabase to upload files.'
+                    : 'Stored strictly in your private Supabase vector store.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="ws-drawer-upload-btn"
+                onClick={handleDrawerUploadTrigger}
+              >
+                <Upload size={13} />
+                <span>{hasSupabase ? 'Upload' : 'Connect Supabase'}</span>
+              </button>
+            </div>
+
+            <div className="ws-drawer-scroll">
+              <div className="ws-drawer-sec">
+                <FileText size={14} color="#6929c4" />
+                <span>Indexed Knowledge Files ({documents.length})</span>
+              </div>
+              <div className="ws-drawer-list">
+                {documents.map((doc) => (
+                  <div key={doc.name} className="ws-drawer-row">
+                    <div className="ws-drawer-row-main">
+                      <strong>{doc.name}</strong>
+                      <span>
+                        {doc.scope} · {doc.parser}
+                      </span>
+                    </div>
+                    <span className="ws-drawer-badge">{doc.status}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="ws-drawer-sec">
+                <FolderOpen size={14} color="#6929c4" />
+                <span>Saved Output Folders ({artifacts.length})</span>
+              </div>
+              <div className="ws-drawer-list">
+                {artifacts.map((art) => (
+                  <div key={art.id} className="ws-drawer-row">
+                    <div className="ws-drawer-row-main">
+                      <strong>{art.name}</strong>
+                      <span>{art.note}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ws-drawer-open"
+                      onClick={() => {
+                        setFilesDrawerOpen(false)
+                        handleOpenThread(art.threadId)
+                      }}
+                    >
+                      <span>Open</span>
+                      <ArrowRight size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
 
       {supabaseGateOpen && (
         <div

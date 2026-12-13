@@ -4,8 +4,6 @@ import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
 import SetupPage from './pages/SetupPage'
 import ChatPage from './pages/ChatPage'
-import FileManager from './pages/FileManager'
-import EventDashboard from './pages/EventDashboard'
 
 function App() {
   return (
@@ -16,8 +14,6 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/chat" element={<ChatPage />} />
-          <Route path="/files" element={<FileManager />} />
-          <Route path="/events" element={<EventDashboard />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

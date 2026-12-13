@@ -34,6 +34,7 @@ export default function ChatPage() {
     messages,
     userEmail,
     setSupabaseGateOpen,
+    setFilesDrawerOpen,
     sendQuestion,
     uploadFile,
     saveArtifact,
@@ -81,7 +82,7 @@ export default function ChatPage() {
     if (!file) return
     const ok = await uploadFile(file, 'confidential')
     setPlusOpen(false)
-    if (ok) navigate('/files')
+    if (ok) setFilesDrawerOpen(true)
   }
 
   const composerNode = (
@@ -136,7 +137,7 @@ export default function ChatPage() {
             className="chat-plus-item"
             onClick={() => {
               setPlusOpen(false)
-              navigate('/files')
+              setFilesDrawerOpen(true)
             }}
           >
             <span className="chat-plus-ico">
@@ -328,7 +329,7 @@ export default function ChatPage() {
                         className="chat-save-btn"
                         onClick={() => {
                           saveArtifact(`Query_Report_${idx + 1}.pdf`)
-                          navigate('/files')
+                          setFilesDrawerOpen(true)
                         }}
                       >
                         <FolderOpen size={13} />
