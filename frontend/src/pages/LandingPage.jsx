@@ -3,20 +3,18 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
   CreditCard,
-  Database,
   FileSpreadsheet,
   Home,
   LayoutGrid,
   Lock,
-  ScanText,
   Shield,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   User,
   X,
 } from 'lucide-react'
-import { FEATURE_MODES, SECURITY_PILLARS, validateSqlStrict } from '../data/landingData'
+import FeatureReel from '../components/FeatureReel'
+import { SECURITY_PILLARS, validateSqlStrict } from '../data/landingData'
 import './LandingPage.css'
 
 const NAV_ITEMS = [
@@ -36,7 +34,6 @@ export default function LandingPage() {
   const [scrollPct, setScrollPct] = useState(0)
   const sectionRefs = useRef({})
   const didMountScrollRef = useRef(false)
-  const [modeIdx, setModeIdx] = useState(0)
   const [secIdx, setSecIdx] = useState(0)
   const [sqlInput, setSqlInput] = useState(SECURITY_PILLARS[0].sample)
   const [sqlResult, setSqlResult] = useState({
@@ -164,8 +161,6 @@ export default function LandingPage() {
     runSqlTest(SECURITY_PILLARS[idx].sample)
   }
 
-  const activeFeature = FEATURE_MODES[modeIdx] || FEATURE_MODES[0]
-
   return (
     <div className="qb-shell">
       <header className="qb-topbar">
@@ -275,101 +270,16 @@ export default function LandingPage() {
               <div className="qb-editorial-head" data-reveal>
                 <span className="qb-kicker qb-kicker-emerald">
                   <span className="qb-kicker-dot" />
-                  UNIFIED ENGINE · ZERO ETL
+                  PRODUCT IN MOTION · LIVE REEL
                 </span>
-                <h2>From raw tables and messy PDFs to verified answers.</h2>
+                <h2>Watch how QueryBridge turns tables &amp; PDFs into answers.</h2>
                 <p>
-                  No schema tagging or manual pipelines — QueryBridge pairs semantic file search
-                  with strict read-only Postgres execution in one workspace.
+                  Connect empty Supabase + read-only Postgres, scan documents with RapidOCR, and
+                  export verified reports in seconds.
                 </p>
               </div>
 
-              <div className="qb-bento-grid" data-reveal>
-                <div className="qb-bento-live">
-                  <div className="qb-bento-live-top">
-                    <div>
-                      <span className="qb-bento-eyebrow">INTERACTIVE PIPELINE</span>
-                      <h3>One prompt across databases &amp; docs</h3>
-                    </div>
-                    <div className="qb-mode-tabs" role="tablist" aria-label="Engine modes">
-                      {FEATURE_MODES.map((m, idx) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={modeIdx === idx}
-                          className={`qb-mode-tab ${modeIdx === idx ? 'active' : ''}`}
-                          onClick={() => setModeIdx(idx)}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="qb-bento-prompt-box">
-                    <span className="qb-prompt-ico">
-                      <Sparkles size={13} />
-                    </span>
-                    <p>“{activeFeature.prompt}”</p>
-                    <span className="qb-emerald-pill">
-                      <span className="qb-live-dot" /> {activeFeature.tag}
-                    </span>
-                  </div>
-
-                  <div className="qb-bento-code-box">
-                    <div className="qb-bento-code-head">
-                      <span>{activeFeature.engine}</span>
-                      <span className="qb-mode-pill">SELECT-Only Enforced</span>
-                    </div>
-                    <code>{activeFeature.query}</code>
-                  </div>
-
-                  <div className="qb-bento-answer">
-                    <div>
-                      <span className="qb-answer-k">Verified Output</span>
-                      <p>{activeFeature.answer}</p>
-                    </div>
-                    <span className="qb-cite-badge">
-                      <span className="qb-live-dot" />
-                      {activeFeature.badge}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="qb-bento-side">
-                  <div className="qb-bento-card qb-bento-purple">
-                    <div className="qb-bento-card-ico">
-                      <ScanText size={18} />
-                    </div>
-                    <span className="qb-bento-mini-k">SCANNED DOCS &amp; SHEETS</span>
-                    <h3>RapidOCR + Columnar Parsing</h3>
-                    <p>
-                      Drop scanned PDFs, Word contracts, invoices, or Excel sheets — indexed into
-                      your private store with exact page-level citations.
-                    </p>
-                    <div className="qb-format-chips">
-                      <span>PDF</span>
-                      <span>DOCX</span>
-                      <span>XLSX</span>
-                      <span>CSV</span>
-                      <span>PNG</span>
-                    </div>
-                  </div>
-
-                  <div className="qb-bento-card qb-bento-emerald">
-                    <div className="qb-bento-card-ico emerald">
-                      <Database size={18} />
-                    </div>
-                    <span className="qb-bento-mini-k emerald">DUAL-DB FREEDOM</span>
-                    <h3>Empty Supabase + Live Read-Only DB</h3>
-                    <p>
-                      Attach an empty Supabase for uploaded files alongside your production
-                      read-only PostgreSQL database — swap Gemini 2.5, Groq, or Ollama anytime.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <FeatureReel />
 
               <div className="qb-bento-strip" data-reveal>
                 <div className="qb-strip-item">
