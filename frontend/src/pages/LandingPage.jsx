@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import FeatureReel from '../components/FeatureReel'
-import { SECURITY_PILLARS, validateSqlStrict } from '../data/landingData'
+import { SECURITY_PILLARS, USE_CASES } from '../data/landingData'
 import './LandingPage.css'
 
 const SEC_ICONS = {
@@ -70,16 +70,30 @@ export default function LandingPage() {
   const sectionRefs = useRef({})
   const didMountScrollRef = useRef(false)
   const pricingVisibleRef = useRef(false)
-  const [sqlInput, setSqlInput] = useState(SECURITY_PILLARS[0].sample)
-  const [sqlResult, setSqlResult] = useState({
-    ok: true,
-    msg: 'Allowed — read-only SELECT verified (50-row safety limit).',
-  })
+  const useCaseMenuRef = useRef(null)
   const [billing, setBilling] = useState('m')
   const [openSecId, setOpenSecId] = useState(null)
+  const [useCaseOpen, setUseCaseOpen] = useState(false)
   const [pricingBurstKey, setPricingBurstKey] = useState(0)
   const [pwaOpen, setPwaOpen] = useState(false)
   const [deferredPrompt, setDeferredPrompt] = useState(null)
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (useCaseMenuRef.current && !useCaseMenuRef.current.contains(e.target)) {
+        setUseCaseOpen(false)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setUseCaseOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
 
   function scrollToSection(id, updateQuery = true) {
     const target = sectionRefs.current[id]
@@ -197,12 +211,6 @@ export default function LandingPage() {
     navigate(`/login?mode=${mode}`)
   }
 
-  function runSqlTest(preset) {
-    const query = preset !== undefined ? preset : sqlInput
-    if (preset !== undefined) setSqlInput(preset)
-    setSqlResult(validateSqlStrict(query))
-  }
-
   return (
     <div className="qb-shell">
       <header className="qb-topbar">
@@ -216,12 +224,77 @@ export default function LandingPage() {
           </div>
 
           <nav className="qb-top-nav" aria-label="Primary Navigation">
-            {NAV_ITEMS.map(({ id, label }) => (
+            {NAV_ITEMS.slice(0, 2).map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
                 className={`qb-top-nav-btn ${activeSection === id ? 'active' : ''}`}
-                onClick={() => scrollToSection(id)}
+                onClick={() => {
+                  setUseCaseOpen(false)
+                  scrollToSection(id)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+
+            <div className="qb-nav-dd" ref={useCaseMenuRef}>
+              <button
+                type="button"
+                className={`qb-top-nav-btn qb-nav-dd-btn ${useCaseOpen ? 'active' : ''}`}
+                aria-expanded={useCaseOpen}
+                onClick={() => setUseCaseOpen((v) => !v)}
+              >
+                <span>Use Cases</span>
+                <ChevronDown size={13} className={useCaseOpen ? 'rot' : ''} />
+              </button>
+
+              {useCaseOpen && (
+                <div className="qb-usecase-menu" role="menu" aria-label="QueryBridge Use Cases">
+                  <div className="qb-usecase-grid">
+                    {USE_CASES.map((uc) => (
+                      <button
+                        key={uc.id}
+                        type="button"
+                        className="qb-usecase-item"
+                        onClick={() => {
+                          setUseCaseOpen(false)
+                          scrollToSection('flow')
+                        }}
+                      >
+                        <div className="qb-usecase-head">
+                          <strong>{uc.title}</strong>
+                          <span>{uc.tag}</span>
+                        </div>
+                        <p>{uc.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="qb-usecase-foot">
+                    <span>Click any team workflow to view live in workspace</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseCaseOpen(false)
+                        goToAuth('register')
+                      }}
+                    >
+                      Try Workspace →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {NAV_ITEMS.slice(2).map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                className={`qb-top-nav-btn ${activeSection === id ? 'active' : ''}`}
+                onClick={() => {
+                  setUseCaseOpen(false)
+                  scrollToSection(id)
+                }}
               >
                 {label}
               </button>
@@ -387,15 +460,11 @@ export default function LandingPage() {
                           type="button"
                           className={`qb-sec-row ${isOpen ? 'open' : ''}`}
                           aria-expanded={isOpen}
-                          onClick={() => {
-                            const next = isOpen ? null : item.id
-                            setOpenSecId(next)
-                            if (next) runSqlTest(item.sample)
-                          }}
+                          onClick={() => setOpenSecId(isOpen ? null : item.id)}
                         >
                           <div className="qb-sec-row-head">
                             <span className="qb-sec-row-ico">
-                              <IconComp size={16} />
+                              <IconComp size={17} />
                             </span>
                             <h3>{item.title}</h3>
                             <ChevronDown size={16} className="qb-sec-row-chev" />
@@ -404,51 +473,6 @@ export default function LandingPage() {
                         </button>
                       )
                     })}
-                  </div>
-
-                  <div className="qb-guard-sheet">
-                    <div className="qb-guard-head">
-                      <ShieldCheck size={15} color="var(--qb-emerald)" />
-                      <span>Test Live SQL AST Firewall</span>
-                    </div>
-                    <div className="qb-guard-row">
-                      <input
-                        className="qb-sql-inp"
-                        value={sqlInput}
-                        onChange={(e) => setSqlInput(e.target.value)}
-                        aria-label="Test SQL query"
-                      />
-                      <button
-                        type="button"
-                        className="qb-btn qb-btn-outline"
-                        style={{ height: 34, fontSize: 12, padding: '0 12px' }}
-                        onClick={() =>
-                          runSqlTest('SELECT region, SUM(revenue) FROM sales_q4 GROUP BY region;')
-                        }
-                      >
-                        Safe SELECT
-                      </button>
-                      <button
-                        type="button"
-                        className="qb-btn qb-btn-outline"
-                        style={{ height: 34, fontSize: 12, padding: '0 12px' }}
-                        onClick={() => runSqlTest('DROP TABLE qb_users;')}
-                      >
-                        Unsafe DROP
-                      </button>
-                      <button
-                        type="button"
-                        className="qb-btn qb-btn-primary"
-                        style={{ height: 34, fontSize: 12, padding: '0 14px' }}
-                        onClick={() => runSqlTest()}
-                      >
-                        Validate
-                      </button>
-                    </div>
-                    <div className={`qb-guard-status ${sqlResult.ok ? 'ok' : 'err'}`}>
-                      {sqlResult.ok ? '● ' : '✕ '}
-                      {sqlResult.msg}
-                    </div>
                   </div>
                 </div>
               </div>

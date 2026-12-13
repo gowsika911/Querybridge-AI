@@ -20,7 +20,7 @@ const SCENES = [
   { id: 'connect', step: '01', label: 'Flexible DB Connect' },
   { id: 'upload', step: '02', label: 'Upload & OCR Scan' },
   { id: 'chat', step: '03', label: 'Ask in Chat UI' },
-  { id: 'result', step: '04', label: 'Cited Output & Save' },
+  { id: 'result', step: '04', label: 'Cited Output' },
 ]
 
 const SCENE_DURATION_MS = 4000
@@ -267,8 +267,8 @@ export default function FeatureReel() {
                   <div className="fr-ans-foot">
                     <span className="fr-sql-chip">Read-Only SQL · LIMIT 50</span>
                     <span className="fr-saved-toast">
-                      <FolderOpen size={12} />
-                      Saved to Output Folder
+                      <CheckCircle2 size={12} />
+                      Auto-saved in Chat History
                     </span>
                   </div>
                 </div>
