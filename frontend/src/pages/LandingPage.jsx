@@ -251,27 +251,45 @@ export default function LandingPage() {
 
               {useCaseOpen && (
                 <div className="qb-usecase-menu" role="menu" aria-label="QueryBridge Use Cases">
-                  <div className="qb-usecase-grid">
-                    {USE_CASES.map((uc) => (
-                      <button
-                        key={uc.id}
-                        type="button"
-                        className="qb-usecase-item"
-                        onClick={() => {
-                          setUseCaseOpen(false)
-                          scrollToSection('flow')
-                        }}
-                      >
-                        <div className="qb-usecase-head">
+                  <div className="qb-usecase-split">
+                    <div className="qb-usecase-col">
+                      {USE_CASES.slice(0, 2).map((uc) => (
+                        <button
+                          key={uc.id}
+                          type="button"
+                          className="qb-usecase-item"
+                          onClick={() => {
+                            setUseCaseOpen(false)
+                            scrollToSection('flow')
+                          }}
+                        >
                           <strong>{uc.title}</strong>
-                          <span>{uc.tag}</span>
-                        </div>
-                        <p>{uc.desc}</p>
-                      </button>
-                    ))}
+                          <p>{uc.desc}</p>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="qb-usecase-divider" aria-hidden="true" />
+
+                    <div className="qb-usecase-col">
+                      {USE_CASES.slice(2, 4).map((uc) => (
+                        <button
+                          key={uc.id}
+                          type="button"
+                          className="qb-usecase-item"
+                          onClick={() => {
+                            setUseCaseOpen(false)
+                            scrollToSection('flow')
+                          }}
+                        >
+                          <strong>{uc.title}</strong>
+                          <p>{uc.desc}</p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div className="qb-usecase-foot">
-                    <span>Click any team workflow to view live in workspace</span>
+                    <span>Explore workflows in workspace</span>
                     <button
                       type="button"
                       onClick={() => {
