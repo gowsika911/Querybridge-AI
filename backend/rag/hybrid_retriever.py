@@ -72,6 +72,19 @@ _RRF_QUERY = text(
 )
 
 
+def resolve_target_db(storage_scope: str, session: dict, app_db_url: str) -> str:
+    """Route confidential uploads to Customer Supabase (Zone 2) or general docs to App DB (Zone 1)."""
+    scope = (storage_scope or "confidential").strip().lower()
+    if scope == "general":
+        if not (app_db_url or "").strip():
+            raise ValueError("APP_DB_URL is required for general workspace storage.")
+        return app_db_url.strip()
+    db_uri = (session.get("db_uri") or "").strip()
+    if not db_uri:
+        raise ValueError("Connect your Supabase BYOS URI before indexing confidential documents.")
+    return db_uri
+
+
 def _format_pgvector(vec: list[float]) -> str:
     """Format a float vector as a pgvector literal string '[0.1,0.2,...]'."""
     return "[" + ",".join(f"{x:.8f}" for x in vec) + "]"

@@ -164,7 +164,6 @@ def health_check() -> dict[str, Any]:
     """Liveness and local embedder readiness check."""
     return {
         "status": "ok",
-        "version": "3.2.0",
         "embedder_ready": _check_embedder_ready(),
     }
 
