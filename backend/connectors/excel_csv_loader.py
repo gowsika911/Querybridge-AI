@@ -7,6 +7,7 @@ import os
 import re
 
 import pandas as pd
+from sqlalchemy import text
 
 from backend.connectors.postgres_connector import get_engine
 from backend.core.cache import invalidate_schema_cache
@@ -68,19 +69,22 @@ def _read_tabular_bytes(filename: str, file_bytes: bytes) -> tuple[pd.DataFrame,
 
 
 def load_tabular_file(db_uri: str, filename: str, file_bytes: bytes) -> dict:
-    """Parse CSV/XLSX bytes and replace/create the corresponding table in user's Supabase."""
+    """Parse CSV/XLSX bytes and atomically staging-and-swap into user's Supabase."""
     if not file_bytes:
         raise ValueError("Uploaded file is empty.")
 
     raw_df, file_type = _read_tabular_bytes(filename, file_bytes)
     df = _clean_dataframe(raw_df)
     table_name = sanitize_table_name(filename)
+    stg_name = f"_stg_{table_name}"[:63]
+    q_tbl = '"' + table_name.replace('"', '""') + '"'
+    q_stg = '"' + stg_name.replace('"', '""') + '"'
 
     engine = get_engine(db_uri)
     try:
         with engine.begin() as conn:
             df.to_sql(
-                name=table_name,
+                name=stg_name,
                 con=conn,
                 schema="public",
                 if_exists="replace",
@@ -88,6 +92,8 @@ def load_tabular_file(db_uri: str, filename: str, file_bytes: bytes) -> dict:
                 method="multi",
                 chunksize=500,
             )
+            conn.execute(text(f'DROP TABLE IF EXISTS "public".{q_tbl}'))
+            conn.execute(text(f'ALTER TABLE "public".{q_stg} RENAME TO {q_tbl}'))
     finally:
         engine.dispose()
 

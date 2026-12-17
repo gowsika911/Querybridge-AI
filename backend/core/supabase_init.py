@@ -8,7 +8,18 @@ from sqlalchemy.pool import NullPool
 
 from backend.core.config import normalize_db_uri, settings
 
-SYSTEM_TABLES = frozenset({"qb_documents", "qb_chunks", "qb_users"})
+SYSTEM_TABLES = frozenset(
+    {
+        "qb_documents",
+        "qb_chunks",
+        "qb_users",
+        "qb_companies",
+        "qb_chat_sessions",
+        "qb_chats",
+        "qb_user_artifacts",
+        "qb_audit_events",
+    }
+)
 
 _DDL_STATEMENTS = [
     "CREATE EXTENSION IF NOT EXISTS vector;",

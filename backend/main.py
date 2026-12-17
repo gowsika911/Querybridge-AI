@@ -1,9 +1,11 @@
-"""QueryBridge AI FastAPI entrypoint — Zero-Data-Custody Dual-DB + Auth + RAG backend."""
+"""QueryBridge AI FastAPI entrypoint — Zero-Data-Custody v3.2 Dual-DB + RAM Vault + RLS."""
 
 from __future__ import annotations
 
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -27,9 +29,29 @@ from backend.core.auth import (
     authenticate_user,
     optional_current_user,
     register_user,
+    require_current_user,
 )
+from backend.core.cache import invalidate_schema_cache
 from backend.core.config import redact_db_uri, settings
+from backend.core.session_vault import (
+    compute_db_fingerprint,
+    create_session,
+    get_session,
+    wipe_session,
+)
 from backend.core.supabase_init import init_user_supabase
+from backend.core.workspace_store import (
+    append_chat_message,
+    delete_chat_session,
+    delete_user_artifact,
+    get_chat_session,
+    load_user_workspace,
+    log_audit_event,
+    mark_user_threads_disconnected,
+    query_company_event_summary,
+    save_user_artifact,
+    upsert_chat_session,
+)
 
 TABULAR_EXTENSIONS = frozenset({".csv", ".xlsx"})
 DOCUMENT_EXTENSIONS = frozenset({".pdf", ".docx", ".jpg", ".jpeg", ".png"})
@@ -41,20 +63,20 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, description="Plaintext password (hashed via Argon2id)")
     company_id: str = Field(default="default", description="Company / tenant identifier")
     role: str = Field(default="admin", description="admin | staff | viewer")
-    db_uri: Optional[str] = Field(default=None, description="Optional user Postgres URI for qb_users")
+    db_uri: Optional[str] = Field(default=None, description="Optional central App DB URI")
 
 
 class LoginRequest(BaseModel):
     email: str = Field(..., description="Registered email address")
     password: str = Field(..., description="User password")
-    db_uri: Optional[str] = Field(default=None, description="Optional user Postgres URI for qb_users")
+    db_uri: Optional[str] = Field(default=None, description="Optional central App DB URI")
 
 
 class ConnectSupabaseRequest(BaseModel):
     db_uri: str = Field(..., description="User's Supabase Session Pooler PostgreSQL URI (Zone 2)")
     live_db_uri: Optional[str] = Field(
         default=None,
-        description="Optional read-only Company Live PostgreSQL URI (Zone 1)",
+        description="Optional read-only Company Live PostgreSQL URI (Zone 3)",
     )
     llm_provider: Optional[str] = Field(default="gemini", description="gemini | openai | ollama")
     api_key: Optional[str] = Field(default=None, description="User's runtime LLM API key")
@@ -62,15 +84,21 @@ class ConnectSupabaseRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, description="Natural language question")
-    db_uri: str = Field(..., description="User's Supabase Session Pooler PostgreSQL URI")
-    live_db_uri: Optional[str] = Field(
-        default=None,
-        description="Optional read-only Company Live PostgreSQL URI",
-    )
+    thread_id: Optional[str] = Field(default=None, description="Existing or new chat thread ID")
+    db_uri: Optional[str] = Field(default=None, description="Optional direct Supabase URI (prefer X-Session-Token)")
+    live_db_uri: Optional[str] = Field(default=None, description="Optional read-only Company Live URI")
     llm_provider: str = Field(default="gemini", description="gemini | openai | ollama")
-    api_key: Optional[str] = Field(default=None, description="User's runtime LLM API key")
+    api_key: Optional[str] = Field(default=None, description="Optional runtime LLM API key")
     category: Optional[str] = Field(default=None, description="Optional document category filter")
     doc_year: Optional[int] = Field(default=None, description="Optional document year filter")
+
+
+class SaveArtifactRequest(BaseModel):
+    filename: str = Field(..., min_length=1, description="Output filename")
+    content_text: str = Field(..., min_length=1, description="Summary or export text")
+    folder_name: str = Field(default="exports", description="Output folder label")
+    mime_type: str = Field(default="text/plain", description="MIME type")
+    thread_id: Optional[str] = Field(default=None, description="Linked chat thread ID")
 
 
 def _check_embedder_ready() -> bool:
@@ -85,10 +113,40 @@ def _check_embedder_ready() -> bool:
         return False
 
 
+def _resolve_runtime_uris(
+    x_session_token: Optional[str],
+    user: Optional[dict[str, Any]],
+    fallback_db_uri: Optional[str] = None,
+    fallback_live_uri: Optional[str] = None,
+) -> tuple[str, str, str, Optional[str]]:
+    """Resolve DB URIs from ephemeral RAM Vault (preferred) or direct payload/header."""
+    if x_session_token:
+        expected_cid = user["company_id"] if user else None
+        try:
+            sess = get_session(x_session_token, expected_company_id=expected_cid)
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=403 if user else 401,
+                detail=str(exc),
+            ) from exc
+        return (
+            sess.get("db_uri", ""),
+            sess.get("live_db_uri", ""),
+            sess.get("llm_provider", "gemini"),
+            sess.get("api_key") or None,
+        )
+    return (
+        (fallback_db_uri or "").strip(),
+        (fallback_live_uri or "").strip(),
+        "gemini",
+        None,
+    )
+
+
 app = FastAPI(
     title="QueryBridge AI API",
-    description="Zero-Data-Custody Dual-DB backend with Argon2id Auth, local embeddings, OCR, and pgvector.",
-    version="2.0.0",
+    description="Zero-Data-Custody v3.2 Multi-Tenant Dual-DB backend with RAM Vault, Argon2id Auth & Neon RLS.",
+    version="3.2.0",
 )
 
 app.add_middleware(
@@ -106,6 +164,7 @@ def health_check() -> dict[str, Any]:
     """Liveness and local embedder readiness check."""
     return {
         "status": "ok",
+        "version": "3.2.0",
         "embedder_ready": _check_embedder_ready(),
     }
 
@@ -114,13 +173,21 @@ def health_check() -> dict[str, Any]:
 def auth_register(payload: RegisterRequest) -> dict[str, Any]:
     """Register a user storing only an irreversible Argon2id password hash."""
     try:
-        return register_user(
+        res = register_user(
             email=payload.email,
             password=payload.password,
             company_id=payload.company_id,
             role=payload.role,
             db_uri=payload.db_uri,
         )
+        log_audit_event(
+            settings.app_db_url,
+            res["user"]["company_id"],
+            res["user"]["id"],
+            "AUTH_REGISTER",
+            "ok",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -131,11 +198,19 @@ def auth_register(payload: RegisterRequest) -> dict[str, Any]:
 def auth_login(payload: LoginRequest) -> dict[str, Any]:
     """Verify email/password against Argon2id hash and return signed JWT."""
     try:
-        return authenticate_user(
+        res = authenticate_user(
             email=payload.email,
             password=payload.password,
             db_uri=payload.db_uri,
         )
+        log_audit_event(
+            settings.app_db_url,
+            res["user"]["company_id"],
+            res["user"]["id"],
+            "AUTH_LOGIN",
+            "ok",
+        )
+        return res
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except ValueError as exc:
@@ -147,13 +222,14 @@ def auth_login(payload: LoginRequest) -> dict[str, Any]:
 @app.post("/api/connect-supabase")
 def connect_supabase(
     payload: ConnectSupabaseRequest,
-    _user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Connect User Supabase (Zone 2) + optional Company Live Read-Only DB (Zone 1)."""
+    """Connect User Supabase (Zone 2) + optional Company Live RO DB (Zone 3) and mint RAM session_token."""
+    t0 = time.monotonic()
     try:
         conn_info = test_connection(payload.db_uri)
         init_info = init_user_supabase(payload.db_uri)
-        tables = discover_schema(payload.db_uri, include_samples=True, use_cache=False)
+        tables = discover_schema(payload.db_uri, include_samples=False, use_cache=False)
         documents = list_documents(payload.db_uri)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -170,7 +246,7 @@ def connect_supabase(
         try:
             test_connection(payload.live_db_uri)
             live_tables = discover_schema(
-                payload.live_db_uri, include_samples=True, use_cache=False
+                payload.live_db_uri, include_samples=False, use_cache=False
             )
             live_connected = True
         except Exception as exc:
@@ -180,8 +256,31 @@ def connect_supabase(
                 detail=f"Could not connect Company Live DB ({safe_live}): {exc}",
             ) from exc
 
+    cid = user["company_id"] if user else "default"
+    uid = user["sub"] if user else "anonymous"
+    session_token = create_session(
+        company_id=cid,
+        user_id=uid,
+        db_uri=payload.db_uri,
+        live_db_uri=payload.live_db_uri or "",
+        llm_provider=payload.llm_provider or "gemini",
+        api_key=payload.api_key or "",
+    )
+    fingerprint = compute_db_fingerprint(payload.db_uri, payload.live_db_uri or "")
+    log_audit_event(
+        settings.app_db_url,
+        cid,
+        uid,
+        "CONNECT_BYOS",
+        "ok",
+        storage_scope="confidential",
+        latency_ms=int((time.monotonic() - t0) * 1000),
+    )
+
     return {
         "status": "connected",
+        "session_token": session_token,
+        "db_fingerprint": fingerprint,
         "pgvector_initialized": init_info["pgvector_initialized"],
         "read_only": init_info["read_only"],
         "postgres_version": conn_info.get("postgres_version", ""),
@@ -192,21 +291,111 @@ def connect_supabase(
     }
 
 
+@app.post("/api/disconnect")
+def disconnect_session(
+    x_session_token: str = Header(..., alias="X-Session-Token"),
+    user: dict[str, Any] = Depends(require_current_user),
+) -> dict[str, Any]:
+    """Wipe encrypted DB URIs and API keys from RAM immediately while preserving chat history."""
+    try:
+        sess = get_session(x_session_token, expected_company_id=user["company_id"])
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if sess.get("db_uri"):
+        invalidate_schema_cache(sess["db_uri"])
+    if sess.get("live_db_uri"):
+        invalidate_schema_cache(sess["live_db_uri"])
+
+    wipe_session(x_session_token)
+    mark_user_threads_disconnected(settings.app_db_url, user["company_id"], user["sub"])
+    log_audit_event(settings.app_db_url, user["company_id"], user["sub"], "DISCONNECT", "ok")
+    return {
+        "status": "disconnected",
+        "chat_history_preserved": True,
+        "supabase_data_deleted": False,
+    }
+
+
+@app.get("/api/chats")
+def list_user_chats_and_artifacts(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
+    """Cross-device sync: returns saved chat threads, messages & output folders from App DB."""
+    return load_user_workspace(settings.app_db_url, user["company_id"], user["sub"])
+
+
+@app.delete("/api/chats/{thread_id}")
+def remove_chat_thread(
+    thread_id: str,
+    user: dict[str, Any] = Depends(require_current_user),
+) -> dict[str, Any]:
+    """Delete a saved chat thread scoped by tenant and user."""
+    deleted = delete_chat_session(settings.app_db_url, user["company_id"], user["sub"], thread_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Thread '{thread_id}' not found.")
+    return {"deleted": thread_id}
+
+
+@app.get("/api/artifacts")
+def list_artifacts(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
+    ws = load_user_workspace(settings.app_db_url, user["company_id"], user["sub"])
+    return {"artifacts": ws["artifacts"]}
+
+
+@app.post("/api/artifacts")
+def create_artifact(
+    payload: SaveArtifactRequest,
+    user: dict[str, Any] = Depends(require_current_user),
+) -> dict[str, Any]:
+    """Save a generated summary or export card to cross-device Output Folders."""
+    return save_user_artifact(
+        settings.app_db_url,
+        user["company_id"],
+        user["sub"],
+        filename=payload.filename,
+        content_text=payload.content_text,
+        folder_name=payload.folder_name,
+        mime_type=payload.mime_type,
+        thread_id=payload.thread_id,
+    )
+
+
+@app.delete("/api/artifacts/{artifact_id}")
+def remove_artifact(
+    artifact_id: int,
+    user: dict[str, Any] = Depends(require_current_user),
+) -> dict[str, Any]:
+    deleted = delete_user_artifact(settings.app_db_url, user["company_id"], user["sub"], artifact_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Artifact '{artifact_id}' not found.")
+    return {"deleted": artifact_id}
+
+
+@app.get("/api/events/summary")
+def get_event_dashboard(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
+    """Return company-scoped metrics & non-PII audit telemetry for EventDashboard."""
+    return query_company_event_summary(settings.app_db_url, user["company_id"])
+
+
 @app.post("/api/upload-file")
+@app.post("/api/upload")
 async def upload_file(
     file: UploadFile = File(...),
     db_uri: Optional[str] = Form(default=None),
     category: str = Form(default="general"),
     doc_year: Optional[int] = Form(default=None),
     x_db_uri: Optional[str] = Header(default=None, alias="X-DB-URI"),
-    _user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Parse an uploaded CSV/XLSX/PDF/DOCX/image entirely in RAM and sync to Supabase."""
-    effective_uri = (db_uri or x_db_uri or "").strip()
+    """Parse CSV/XLSX/PDF/DOCX/image strictly in RAM and sync to customer Supabase."""
+    t0 = time.monotonic()
+    effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
+    if not effective_uri:
+        effective_uri = (x_db_uri or "").strip()
     if not effective_uri:
         raise HTTPException(
             status_code=400,
-            detail="db_uri form field or X-DB-URI header is required.",
+            detail="X-Session-Token, db_uri form field, or X-DB-URI header is required.",
         )
 
     filename = os.path.basename(file.filename or "")
@@ -228,27 +417,40 @@ async def upload_file(
             detail=f"File exceeds {settings.max_upload_size_mb} MB limit.",
         )
 
+    cid = user["company_id"] if user else "default"
+    uid = user["sub"] if user else "anonymous"
     try:
         if ext in TABULAR_EXTENSIONS:
-            return load_tabular_file(effective_uri, filename, file_bytes)
+            out = load_tabular_file(effective_uri, filename, file_bytes)
+        else:
+            try:
+                from backend.rag.hybrid_retriever import index_document
+            except ImportError as exc:
+                raise HTTPException(
+                    status_code=501,
+                    detail="Document RAG indexing module (backend/rag) is not installed on this branch yet.",
+                ) from exc
 
-        try:
-            from backend.rag.hybrid_retriever import index_document
-        except ImportError as exc:
-            raise HTTPException(
-                status_code=501,
-                detail="Document RAG indexing module (backend/rag) is not installed on this branch yet.",
-            ) from exc
+            init_user_supabase(effective_uri)
+            out = index_document(
+                effective_uri,
+                filename,
+                ext.lstrip("."),
+                file_bytes,
+                category=category,
+                doc_year=doc_year,
+            )
 
-        init_user_supabase(effective_uri)
-        return index_document(
-            effective_uri,
-            filename,
-            ext.lstrip("."),
-            file_bytes,
-            category=category,
-            doc_year=doc_year,
+        log_audit_event(
+            settings.app_db_url,
+            cid,
+            uid,
+            "UPLOAD_DOC",
+            "ok",
+            storage_scope="confidential",
+            latency_ms=int((time.monotonic() - t0) * 1000),
         )
+        return out
     except HTTPException:
         raise
     except ValueError as exc:
@@ -260,15 +462,17 @@ async def upload_file(
 @app.get("/api/files")
 def get_files(
     x_db_uri: Optional[str] = Header(default=None, alias="X-DB-URI"),
-    _user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
     """List synced documents and SQL tables currently inside the user's Supabase DB."""
-    if not x_db_uri:
-        raise HTTPException(status_code=400, detail="X-DB-URI header is required.")
+    effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri:
+        raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
     try:
-        documents = list_documents(x_db_uri)
-        tables = discover_schema(x_db_uri, include_samples=False, use_cache=False)
+        documents = list_documents(effective_uri)
+        tables = discover_schema(effective_uri, include_samples=False, use_cache=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -284,14 +488,16 @@ def get_files(
 def remove_file(
     target_name: str,
     x_db_uri: Optional[str] = Header(default=None, alias="X-DB-URI"),
-    _user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
     """Delete an indexed document (cascade chunks) or drop a user-uploaded SQL table."""
-    if not x_db_uri:
-        raise HTTPException(status_code=400, detail="X-DB-URI header is required.")
+    effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri:
+        raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
     try:
-        return delete_file_or_table(x_db_uri, target_name)
+        return delete_file_or_table(effective_uri, target_name)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -303,55 +509,143 @@ def remove_file(
 @app.post("/api/chat")
 def chat(
     payload: ChatRequest,
-    _user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Route a user question through SQL, Vector RAG, or Hybrid synthesis."""
+    """Route a user question through SQL/RAG with RAM Vault session gate & thread persistence."""
+    t0 = time.monotonic()
+    cid = user["company_id"] if user else "default"
+    uid = user["sub"] if user else "anonymous"
+    thread_id = (payload.thread_id or "").strip()
+
+    # Enforce DB Reconnect Gate when user opens/continues a saved thread without a connected session
+    if user and thread_id and not x_session_token and not payload.db_uri:
+        existing_thread = get_chat_session(settings.app_db_url, cid, thread_id)
+        if existing_thread is not None or not x_session_token:
+            log_audit_event(settings.app_db_url, cid, uid, "DISCONNECT_GATE", "blocked")
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "CONNECT_YOUR_DATABASE",
+                    "message": "Connect your database to continue this chat or start a New Chat.",
+                },
+            )
+
+    effective_db, effective_live, vault_provider, vault_key = _resolve_runtime_uris(
+        x_session_token,
+        user,
+        payload.db_uri,
+        payload.live_db_uri,
+    )
+    if not effective_db and not effective_live:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "CONNECT_YOUR_DATABASE",
+                "message": "Connect your database to continue this chat or start a New Chat.",
+            },
+        )
+
+    active_fp = compute_db_fingerprint(effective_db, effective_live)
+    if user and thread_id:
+        existing = get_chat_session(settings.app_db_url, cid, thread_id)
+        if existing and existing.get("db_fingerprint") and active_fp != existing["db_fingerprint"]:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "DB_MISMATCH_START_NEW_CHAT",
+                    "message": "A different database is connected. Start a New Chat or reconnect the original database.",
+                },
+            )
+
+    provider = vault_provider if x_session_token else payload.llm_provider
+    api_key = vault_key if x_session_token else payload.api_key
+
+    result: Optional[dict[str, Any]] = None
     try:
         from backend.ai.answer_engine import answer_question  # type: ignore
 
-        return answer_question(
+        result = answer_question(
             question=payload.question,
-            db_uri=payload.db_uri,
-            live_db_uri=payload.live_db_uri,
-            llm_provider=payload.llm_provider,
-            api_key=payload.api_key,
+            db_uri=effective_db,
+            live_db_uri=effective_live or None,
+            llm_provider=provider,
+            api_key=api_key,
             category=payload.category,
             doc_year=payload.doc_year,
         )
     except ImportError:
         pass
 
-    try:
-        from backend.rag.hybrid_retriever import search_documents
+    if result is None:
+        try:
+            from backend.rag.hybrid_retriever import search_documents
 
-        chunks = search_documents(
-            payload.db_uri,
-            payload.question,
-            top_k=5,
-            category=payload.category,
-            doc_year=payload.doc_year,
+            chunks = search_documents(
+                effective_db,
+                payload.question,
+                top_k=5,
+                category=payload.category,
+                doc_year=payload.doc_year,
+            )
+            citations = [
+                {"filename": c["filename"], "page_number": c["page_number"]}
+                for c in chunks
+            ]
+            result = {
+                "answer": (
+                    "AI answer synthesis (Member 3) is not merged yet. "
+                    f"Retrieved {len(chunks)} relevant document chunk(s) locally."
+                ),
+                "route": "VECTOR",
+                "sql_used": None,
+                "citations": citations,
+                "chunks": chunks,
+                "tokens_used": 0,
+            }
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=501,
+                detail="AI chat engine (Member 3) and RAG retriever (Member 2) are not merged yet.",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Chat failed: {exc}") from exc
+
+    if user:
+        active_tid = thread_id or f"thr_{uuid.uuid4().hex[:10]}"
+        upsert_chat_session(
+            settings.app_db_url,
+            cid,
+            uid,
+            active_tid,
+            title=payload.question[:60],
+            db_fingerprint=active_fp,
+            is_db_connected=True,
         )
-        citations = [
-            {"filename": c["filename"], "page_number": c["page_number"]}
-            for c in chunks
-        ]
-        return {
-            "answer": (
-                "AI answer synthesis (Member 3) is not merged yet. "
-                f"Retrieved {len(chunks)} relevant document chunk(s) locally."
-            ),
-            "route": "VECTOR",
-            "sql_used": None,
-            "citations": citations,
-            "chunks": chunks,
-            "tokens_used": 0,
-        }
-    except ImportError as exc:
-        raise HTTPException(
-            status_code=501,
-            detail="AI chat engine (Member 3) and RAG retriever (Member 2) are not merged yet.",
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Chat failed: {exc}") from exc
+        append_chat_message(
+            settings.app_db_url,
+            cid,
+            uid,
+            active_tid,
+            route=str(result.get("route") or "HYBRID"),
+            question=payload.question,
+            answer=str(result.get("answer") or ""),
+            citations=result.get("citations") or [],
+            tokens_used=int(result.get("tokens_used") or 0),
+        )
+        result["thread_id"] = active_tid
+
+    log_audit_event(
+        settings.app_db_url,
+        cid,
+        uid,
+        "QUERY_OK",
+        "ok",
+        route=str(result.get("route") or "HYBRID"),
+        storage_scope="confidential",
+        latency_ms=int((time.monotonic() - t0) * 1000),
+        tokens_used=int(result.get("tokens_used") or 0),
+    )
+    return result

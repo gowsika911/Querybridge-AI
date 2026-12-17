@@ -37,7 +37,15 @@ from backend.core.config import (
     normalize_db_uri,
     redact_db_uri,
 )
+from backend.core.session_vault import (
+    clear_vault_for_tests,
+    compute_db_fingerprint,
+    create_session,
+    get_session,
+    wipe_session,
+)
 from backend.core.supabase_init import init_user_supabase
+from backend.core.workspace_store import clear_workspace_for_tests
 from backend.main import app
 
 client = TestClient(app)
@@ -177,7 +185,9 @@ def test_load_tabular_file_and_delete_protection():
     assert res["table_name"] == "students_data"
     assert res["row_count"] == 2
     assert res["columns"] == ["reg_no", "student_name", "cgpa"]
-    mock_to_sql.assert_called_once()
+    assert mock_to_sql.call_args.kwargs["name"] == "_stg_students_data"
+    executed = "\n".join(str(c.args[0]) for c in mock_conn.execute.call_args_list)
+    assert 'ALTER TABLE "public"."_stg_students_data" RENAME TO "students_data"' in executed
 
     buf = io.BytesIO()
     pd.DataFrame({"Course Code": ["CS301"], "Credits": [4]}).to_excel(buf, index=False)
@@ -252,3 +262,98 @@ def test_api_auth_dual_db_and_delete_endpoints():
         )
         assert del_resp.status_code == 200
         assert del_resp.json()["kind"] == "table"
+
+
+def test_session_vault_cross_tenant_and_fingerprint():
+    clear_vault_for_tests()
+    fp1 = compute_db_fingerprint("postgresql://postgres:SecretPass@db1.supabase.co:5432/postgres")
+    fp2 = compute_db_fingerprint("postgresql://postgres:SecretPass@db2.supabase.co:5432/postgres")
+    assert fp1 and fp2 and fp1 != fp2
+    assert "SecretPass" not in fp1
+
+    sess_tok = create_session(
+        company_id="comp_a",
+        user_id="user_a",
+        db_uri="postgresql://u:p@db1.supabase.co:5432/postgres",
+        api_key="gemini-secret",
+    )
+    decrypted = get_session(sess_tok, expected_company_id="comp_a")
+    assert decrypted["api_key"] == "gemini-secret"
+
+    with pytest.raises(PermissionError):
+        get_session(sess_tok, expected_company_id="comp_b")
+
+    wipe_session(sess_tok)
+    with pytest.raises(PermissionError):
+        get_session(sess_tok, expected_company_id="comp_a")
+
+
+def test_v3_disconnect_gate_artifacts_and_events_lifecycle():
+    clear_vault_for_tests()
+    clear_workspace_for_tests()
+
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": "m1@graphines.io", "password": "StrongPass!2026", "company_id": "graphines"},
+    )
+    assert reg.status_code == 200
+    jwt_tok = reg.json()["access_token"]
+    headers = {"Authorization": f"Bearer {jwt_tok}"}
+
+    with (
+        patch("backend.main.test_connection", return_value={"connected": True, "postgres_version": "PostgreSQL 16"}),
+        patch("backend.main.init_user_supabase", return_value={"pgvector_initialized": True, "read_only": False}),
+        patch("backend.main.discover_schema", return_value=[{"table_name": "employees", "row_count": 148, "columns": []}]),
+        patch("backend.main.list_documents", return_value=[]),
+        patch("backend.main.load_tabular_file", return_value={"filename": "staff.csv", "table_name": "staff", "row_count": 5}),
+    ):
+        conn_res = client.post(
+            "/api/connect-supabase",
+            headers=headers,
+            json={"db_uri": "postgresql://postgres:pw@pooler-a.supabase.com:5432/postgres", "llm_provider": "gemini"},
+        )
+        assert conn_res.status_code == 200
+        sess_tok = conn_res.json()["session_token"]
+        assert conn_res.json()["db_fingerprint"]
+
+        # Test M5 compatibility alias /api/upload using X-Session-Token
+        up_res = client.post(
+            "/api/upload",
+            headers={**headers, "X-Session-Token": sess_tok},
+            files={"file": ("staff.csv", b"id,name\n1,Lakshmanan\n", "text/csv")},
+        )
+        assert up_res.status_code == 200
+        assert up_res.json()["table_name"] == "staff"
+
+        # Save artifact & verify /api/chats cross-device list
+        art_res = client.post(
+            "/api/artifacts",
+            headers=headers,
+            json={"filename": "Q4_Summary.md", "content_text": "# Q4 Summary", "folder_name": "finance"},
+        )
+        assert art_res.status_code == 200
+
+        ws_res = client.get("/api/chats", headers=headers)
+        assert ws_res.status_code == 200
+        assert ws_res.json()["artifacts"][0]["filename"] == "Q4_Summary.md"
+
+        # Disconnect wipes RAM vault
+        disc_res = client.post("/api/disconnect", headers={**headers, "X-Session-Token": sess_tok})
+        assert disc_res.status_code == 200
+        assert disc_res.json()["chat_history_preserved"] is True
+
+    # Calling /api/chat while disconnected triggers 409 CONNECT_YOUR_DATABASE
+    gate_res = client.post(
+        "/api/chat",
+        headers=headers,
+        json={"question": "How many employees?", "thread_id": "thr_existing"},
+    )
+    assert gate_res.status_code == 409
+    assert gate_res.json()["detail"]["code"] == "CONNECT_YOUR_DATABASE"
+
+    # Event & Security summary returns aggregated non-PII telemetry
+    ev_res = client.get("/api/events/summary", headers=headers)
+    assert ev_res.status_code == 200
+    assert ev_res.json()["total_events"] >= 4
+    assert ev_res.json()["blocked_attacks"] >= 1
+
