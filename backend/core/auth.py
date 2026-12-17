@@ -76,12 +76,25 @@ def decode_access_token(token: str) -> dict[str, Any]:
 
 
 def _resolve_auth_db_uri(db_uri: Optional[str]) -> Optional[str]:
-    env_uri = os.getenv("AUTH_DB_URL", "").strip()
+    env_uri = (os.getenv("APP_DB_URL") or os.getenv("AUTH_DB_URL") or settings.app_db_url or "").strip()
     candidate = (db_uri or env_uri or "").strip()
     return normalize_db_uri(candidate) if candidate else None
 
 
 def _ensure_users_table(conn: Any) -> None:
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS qb_companies (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                plan TEXT NOT NULL DEFAULT 'standard',
+                monthly_token_limit INT NOT NULL DEFAULT 1000000,
+                created_at TIMESTAMP DEFAULT NOW()
+            );
+            """
+        )
+    )
     conn.execute(
         text(
             """
@@ -121,6 +134,13 @@ def register_user(
         try:
             with engine.begin() as conn:
                 _ensure_users_table(conn)
+                conn.execute(
+                    text(
+                        "INSERT INTO qb_companies (id, name) VALUES (:cid, :cname) "
+                        "ON CONFLICT (id) DO NOTHING"
+                    ),
+                    {"cid": clean_company, "cname": clean_company},
+                )
                 existing = conn.execute(
                     text("SELECT 1 FROM qb_users WHERE email = :email"),
                     {"email": clean_email},
@@ -237,6 +257,18 @@ def optional_current_user(
     """Decode Bearer JWT if supplied; returns None when omitted for public/BYOS flows."""
     if credentials is None or not credentials.credentials:
         return None
+    try:
+        return decode_access_token(credentials.credentials)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def require_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_BEARER_SCHEME),
+) -> dict[str, Any]:
+    """Require a valid Bearer JWT for multi-tenant protected endpoints."""
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Authentication token is required.")
     try:
         return decode_access_token(credentials.credentials)
     except ValueError as exc:

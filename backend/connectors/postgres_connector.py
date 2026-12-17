@@ -78,11 +78,11 @@ def test_connection(db_uri: str) -> dict:
 
 def discover_schema(
     db_uri: str,
-    include_samples: bool = True,
+    include_samples: bool = False,
     use_cache: bool = True,
 ) -> list[dict]:
-    """Return user tables, columns/types, row counts, and top 5 distinct sample values."""
-    if use_cache and include_samples:
+    """Return user tables, columns/types, row counts (metadata-only by default)."""
+    if use_cache and not include_samples:
         cached = get_cached_schema(db_uri)
         if cached is not None:
             return cached
@@ -163,7 +163,7 @@ def discover_schema(
                     }
                 )
 
-            if include_samples:
+            if use_cache and not include_samples:
                 set_cached_schema(db_uri, schema_list)
 
             return schema_list

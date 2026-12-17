@@ -26,6 +26,9 @@ class Settings:
     """Runtime settings loaded from environment variables (no customer secrets)."""
 
     app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "development"))
+    app_db_url: str = field(
+        default_factory=lambda: (os.getenv("APP_DB_URL") or os.getenv("AUTH_DB_URL") or "").strip()
+    )
     cors_origins: list[str] = field(
         default_factory=lambda: _parse_cors_origins(os.getenv("CORS_ORIGINS"))
     )
