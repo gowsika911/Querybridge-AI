@@ -32,6 +32,7 @@ from backend.main import app
 from backend.rag.chunker import chunk_pages
 from backend.rag.doc_parser import parse_pdf
 from backend.rag.hybrid_retriever import resolve_target_db
+from backend.rag.rag_manifest import get_rag_manifest
 
 client = TestClient(app)
 
@@ -172,3 +173,16 @@ def test_m1_m2_combined_auth_vault_upload_chat_and_disconnect_gate(company_id, e
     invalidate_schema_cache("postgresql://u:p@cachehost:5432/postgres")
     set_cached_schema("postgresql://u:p@cachehost:5432/postgres", [])
     assert get_cached_schema("postgresql://u:p@cachehost:5432/postgres") == []
+
+
+def test_rag_manifest_endpoint_and_contract():
+    local = get_rag_manifest()
+    assert local["dim"] == 384
+    assert ".pdf" in local["supported"]
+    assert local["chunk_words"] == 400 and local["overlap"] == 50
+
+    resp = client.get("/api/rag/manifest")
+    assert resp.status_code == 200
+    assert resp.json()["embedding_model"] == "BAAI/bge-small-en-v1.5"
+    assert resp.json()["retrieval"] == "Hybrid-RRF-HNSW-GIN"
+
