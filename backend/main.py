@@ -164,9 +164,19 @@ def health_check() -> dict[str, Any]:
     """Liveness and local embedder readiness check."""
     return {
         "status": "ok",
-        "version": "3.2.0",
         "embedder_ready": _check_embedder_ready(),
     }
+
+
+@app.get("/api/rag/manifest")
+def rag_manifest() -> dict[str, Any]:
+    """Return Member 2 RAG capability manifest without triggering heavy ONNX downloads."""
+    try:
+        from backend.rag.rag_manifest import get_rag_manifest
+
+        return get_rag_manifest()
+    except ImportError as exc:
+        raise HTTPException(status_code=501, detail="Member 2 RAG manifest not merged.") from exc
 
 
 @app.post("/api/auth/register")
@@ -383,15 +393,18 @@ async def upload_file(
     db_uri: Optional[str] = Form(default=None),
     category: str = Form(default="general"),
     doc_year: Optional[int] = Form(default=None),
+    storage_scope: str = Form(default="confidential"),
     x_db_uri: Optional[str] = Header(default=None, alias="X-DB-URI"),
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Parse CSV/XLSX/PDF/DOCX/image strictly in RAM and sync to customer Supabase."""
+    """Parse CSV/XLSX/PDF/DOCX/image strictly in RAM and sync to customer Supabase or App DB."""
     t0 = time.monotonic()
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
     if not effective_uri:
         effective_uri = (x_db_uri or "").strip()
+    if not effective_uri and storage_scope.strip().lower() == "general" and settings.app_db_url:
+        effective_uri = settings.app_db_url
     if not effective_uri:
         raise HTTPException(
             status_code=400,
