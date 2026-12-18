@@ -652,6 +652,34 @@
   cursor: pointer;
 }
 
+.ws-drawer-upload-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.ws-drawer-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--qb-rose-soft);
+  border: 1px solid #fecaca;
+  color: var(--qb-rose);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ws-drawer-error button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .ws-drawer-scroll {
   flex: 1;
   min-height: 0;

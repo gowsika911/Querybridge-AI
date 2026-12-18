@@ -35,6 +35,8 @@ export default function ChatPage() {
     lockedThread,
     messages,
     userEmail,
+    workspaceError,
+    clearWorkspaceError,
     setSupabaseGateOpen,
     setFilesDrawerOpen,
     sendQuestion,
@@ -231,6 +233,17 @@ export default function ChatPage() {
         accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
         onChange={handleFileSelect}
       />
+
+      {workspaceError && (
+        <div className="chat-gate-banner" role="alert">
+          <span>
+            <strong>Upload / Workspace Error:</strong> {workspaceError}
+          </span>
+          <button type="button" onClick={clearWorkspaceError}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {isLocked && (
         <div className="chat-gate-banner">

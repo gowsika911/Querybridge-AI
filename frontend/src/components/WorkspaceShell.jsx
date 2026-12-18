@@ -39,6 +39,9 @@ export default function WorkspaceShell({ children }) {
     userEmail,
     artifacts,
     documents,
+    uploadingFile,
+    workspaceError,
+    clearWorkspaceError,
     supabaseGateOpen,
     setSupabaseGateOpen,
     filesDrawerOpen,
@@ -317,12 +320,28 @@ export default function WorkspaceShell({ children }) {
               <button
                 type="button"
                 className="ws-drawer-upload-btn"
+                disabled={uploadingFile}
                 onClick={handleDrawerUploadTrigger}
               >
                 <Upload size={13} />
-                <span>{hasSupabase ? 'Upload' : 'Connect Supabase'}</span>
+                <span>
+                  {uploadingFile ? 'Uploading...' : hasSupabase ? 'Upload' : 'Connect Supabase'}
+                </span>
               </button>
             </div>
+
+            {workspaceError && (
+              <div className="ws-drawer-error" role="alert">
+                <span>{workspaceError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={clearWorkspaceError}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
 
             <div className="ws-drawer-scroll">
               <div className="ws-drawer-sec">

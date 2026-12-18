@@ -15,6 +15,7 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext'
 import PurpleWaveBackdrop from '../components/PurpleWaveBackdrop'
 import api from '../services/api'
+import { formatApiError } from '../utils/apiError'
 import './SetupPage.css'
 
 function SetupPage() {
@@ -39,13 +40,19 @@ function SetupPage() {
       setError('Connect at least one database (Empty Supabase or Existing Data DB), or try Demo Workspace.')
       return
     }
+    if (!dbUri.trim() && liveDbUri.trim()) {
+      setError(
+        'M1 backend requires your Empty Supabase Pooler URI first (Existing Data DB URI is optional). Add Empty Supabase URI above or use Demo Workspace.'
+      )
+      return
+    }
     setLoading(true)
     setError('')
     setConnection(null)
 
     try {
       const response = await api.post('/api/connect-supabase', {
-        db_uri: dbUri.trim() || null,
+        db_uri: dbUri.trim(),
         live_db_uri: liveDbUri.trim() || null,
         llm_provider: provider,
         api_key: apiKey || null,
@@ -57,6 +64,8 @@ function SetupPage() {
         nextLiveDbUri: liveDbUri.trim(),
         nextProvider: provider,
         nextApiKey: apiKey,
+        backendDocs: response.data?.documents || [],
+        backendTables: response.data?.tables || [],
         demoMode: false,
       })
       navigate('/chat')
@@ -73,8 +82,7 @@ function SetupPage() {
         navigate('/chat')
         return
       }
-      const detail = err.response?.data?.detail
-      setError(typeof detail === 'string' ? detail : err.message || 'Connection failed.')
+      setError(formatApiError(err, 'Connection failed.'))
     } finally {
       setLoading(false)
     }

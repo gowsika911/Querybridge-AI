@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, Database, Eye, EyeOff, MessageSquare } from 'lucide-react'
 import PurpleWaveBackdrop from '../components/PurpleWaveBackdrop'
 import api from '../services/api'
+import { formatApiError } from '../utils/apiError'
 import './LoginPage.css'
 
 const TOP_LINKS = [
@@ -53,11 +54,7 @@ function LoginPage() {
         navigate('/setup')
         return
       }
-      const detail = error.response?.data?.detail
-      const message = Array.isArray(detail)
-        ? detail.map((item) => item.msg).join(', ')
-        : detail || error.message || 'Request failed'
-      setErrorMsg(message)
+      setErrorMsg(formatApiError(error, 'Request failed'))
     } finally {
       setLoading(false)
     }

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react'
 import api from '../services/api'
+import { formatApiError } from '../utils/apiError'
 
 const WorkspaceContext = createContext(null)
 
@@ -131,6 +132,27 @@ function buildSmartReply(question) {
   }
 }
 
+function mapBackendFiles(backendDocs = [], backendTables = []) {
+  const mappedDocs = (backendDocs || []).map((doc) => ({
+    name: doc.filename,
+    scope: doc.category === 'confidential' ? 'Confidential BYOS' : doc.category || 'General RLS',
+    parser: `${String(doc.file_type || 'DOC').toUpperCase()} · ${doc.chunk_count ?? 0} chunks`,
+    status: 'Indexed',
+  }))
+
+  const docNames = new Set(mappedDocs.map((d) => d.name))
+  const mappedTables = (backendTables || [])
+    .filter((tbl) => tbl?.table_name && !docNames.has(tbl.table_name))
+    .map((tbl) => ({
+      name: tbl.table_name,
+      scope: 'Supabase SQL',
+      parser: `${tbl.row_count ?? 0} rows · Table`,
+      status: 'Table',
+    }))
+
+  return [...mappedDocs, ...mappedTables]
+}
+
 export function WorkspaceProvider({ children }) {
   const [dbUri, setDbUri] = useState('')
   const [liveDbUri, setLiveDbUri] = useState('')
@@ -141,6 +163,8 @@ export function WorkspaceProvider({ children }) {
   const [lockedThread, setLockedThread] = useState(false)
   const [supabaseGateOpen, setSupabaseGateOpen] = useState(false)
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false)
+  const [uploadingFile, setUploadingFile] = useState(false)
+  const [workspaceError, setWorkspaceError] = useState('')
 
   const [threads, setThreads] = useState(INITIAL_THREADS)
   const [activeThreadId, setActiveThreadId] = useState('')
@@ -167,6 +191,8 @@ export function WorkspaceProvider({ children }) {
     nextLiveDbUri = '',
     nextProvider = 'gemini',
     nextApiKey = '',
+    backendDocs,
+    backendTables,
     demoMode = false,
   }) {
     setDbUri(nextDbUri)
@@ -174,9 +200,15 @@ export function WorkspaceProvider({ children }) {
     setIsDemo(demoMode)
     setProvider(nextProvider)
     setApiKey(nextApiKey)
+    setWorkspaceError('')
     setConnected(Boolean(nextDbUri.trim() || nextLiveDbUri.trim() || demoMode))
     setLockedThread(false)
     setSupabaseGateOpen(false)
+    if (demoMode) {
+      setDocuments(INITIAL_DOCS)
+    } else if (Array.isArray(backendDocs) || Array.isArray(backendTables)) {
+      setDocuments(mapBackendFiles(backendDocs || [], backendTables || []))
+    }
   }
 
   function disconnectDb() {
@@ -220,17 +252,18 @@ export function WorkspaceProvider({ children }) {
     }
 
     let reply = buildSmartReply(question)
-    const activeUri = dbUri || liveDbUri
-    if (activeUri) {
+    if (dbUri) {
       try {
         const res = await api.post('/api/chat', {
           question: question.trim(),
-          db_uri: dbUri || null,
+          db_uri: dbUri,
           live_db_uri: liveDbUri || null,
           llm_provider: provider,
           api_key: apiKey || null,
         })
         if (res.data?.answer) {
+          const hasSqlRows = Boolean(res.data.rows?.length)
+          const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
           reply = {
             role: 'a',
             route: res.data.route || 'HYBRID',
@@ -239,15 +272,33 @@ export function WorkspaceProvider({ children }) {
               'Zone 2 + 3 Live',
             text: res.data.answer,
             stats: [`${res.data.tokens_used ?? 0} tokens`, res.data.route || 'HYBRID'],
-            columns: res.data.rows?.length ? Object.keys(res.data.rows[0]) : undefined,
-            rows: res.data.rows?.length
+            columns: hasSqlRows
+              ? Object.keys(res.data.rows[0])
+              : chunks.length
+                ? ['Source File', 'Page', 'Score', 'Excerpt']
+                : undefined,
+            rows: hasSqlRows
               ? res.data.rows.map((r) => Object.values(r).map(String))
-              : undefined,
+              : chunks.length
+                ? chunks.map((c) => [
+                    String(c.filename || 'document'),
+                    `p.${c.page_number ?? 1}`,
+                    typeof c.rrf_score === 'number' ? c.rrf_score.toFixed(4) : 'match',
+                    String(c.content || '').slice(0, 140),
+                  ])
+                : undefined,
             sql: res.data.sql_used || undefined,
           }
         }
-      } catch {
-        // Fall back to deterministic preview reply when backend is offline
+      } catch (err) {
+        if (err?.response) {
+          reply = {
+            role: 'a',
+            route: 'ERROR',
+            cite: `HTTP ${err.response.status}`,
+            text: formatApiError(err, 'Failed to query backend chat endpoint.'),
+          }
+        }
       }
     }
 
@@ -262,27 +313,55 @@ export function WorkspaceProvider({ children }) {
       return false
     }
     if (!file) return false
+    setWorkspaceError('')
+
+    let uploadedEntry = {
+      name: file.name,
+      scope: scope === 'confidential' ? 'Confidential BYOS' : 'General RLS',
+      parser: file.name.endsWith('.pdf') ? 'RapidOCR 200 DPI' : 'In-RAM Staging',
+      status: 'Indexed',
+    }
+
     if (dbUri) {
+      setUploadingFile(true)
       try {
         const form = new FormData()
         form.append('file', file)
-        await api.post('/api/upload', form, {
+        form.append('db_uri', dbUri)
+        form.append('category', scope === 'confidential' ? 'confidential' : 'general')
+        const res = await api.post('/api/upload-file', form, {
           headers: { 'X-DB-URI': dbUri },
         })
-      } catch {
-        // Continue updating local preview state
+        const data = res.data || {}
+        if (data.action === 'table_created') {
+          uploadedEntry = {
+            name: data.table_name || file.name,
+            scope: 'Supabase SQL',
+            parser: `${data.row_count ?? 0} rows · ${String(data.file_type || 'CSV').toUpperCase()}`,
+            status: 'Table',
+          }
+        } else {
+          const ocrNote = data.ocr_pages > 0 ? 'RapidOCR' : String(data.file_type || 'RAG').toUpperCase()
+          uploadedEntry = {
+            name: data.filename || file.name,
+            scope: data.category === 'confidential' ? 'Confidential BYOS' : data.category || 'General RLS',
+            parser: `${ocrNote} · ${data.chunk_count ?? 0} chunks`,
+            status: 'Indexed',
+          }
+        }
+      } catch (err) {
+        if (err?.response) {
+          setWorkspaceError(formatApiError(err, `Failed to upload ${file.name}.`))
+          setUploadingFile(false)
+          return false
+        }
+        // Offline UI preview fallback when local FastAPI server is not running
+      } finally {
+        setUploadingFile(false)
       }
     }
 
-    setDocuments((prev) => [
-      {
-        name: file.name,
-        scope: scope === 'confidential' ? 'Confidential BYOS' : 'General RLS',
-        parser: file.name.endsWith('.pdf') ? 'RapidOCR 200 DPI' : 'In-RAM Staging',
-        status: 'Indexed',
-      },
-      ...prev,
-    ])
+    setDocuments((prev) => [uploadedEntry, ...prev.filter((d) => d.name !== uploadedEntry.name)])
     return true
   }
 
@@ -307,7 +386,20 @@ export function WorkspaceProvider({ children }) {
     }
   }
 
-  function removeDocument(name) {
+  async function removeDocument(name) {
+    setWorkspaceError('')
+    if (dbUri) {
+      try {
+        await api.delete(`/api/files/${encodeURIComponent(name)}`, {
+          headers: { 'X-DB-URI': dbUri },
+        })
+      } catch (err) {
+        if (err?.response) {
+          setWorkspaceError(formatApiError(err, `Failed to delete ${name}.`))
+          return
+        }
+      }
+    }
     setDocuments((prev) => prev.filter((doc) => doc.name !== name))
   }
 
@@ -348,6 +440,9 @@ export function WorkspaceProvider({ children }) {
         messages,
         artifacts,
         documents,
+        uploadingFile,
+        workspaceError,
+        clearWorkspaceError: () => setWorkspaceError(''),
         userEmail: getUserEmail(),
         connectSession,
         disconnectDb,
