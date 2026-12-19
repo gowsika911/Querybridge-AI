@@ -156,6 +156,7 @@ function mapBackendFiles(backendDocs = [], backendTables = []) {
 export function WorkspaceProvider({ children }) {
   const [dbUri, setDbUri] = useState('')
   const [liveDbUri, setLiveDbUri] = useState('')
+  const [sessionToken, setSessionToken] = useState('')
   const [isDemo, setIsDemo] = useState(false)
   const [provider, setProvider] = useState('gemini')
   const [apiKey, setApiKey] = useState('')
@@ -191,12 +192,14 @@ export function WorkspaceProvider({ children }) {
     nextLiveDbUri = '',
     nextProvider = 'gemini',
     nextApiKey = '',
+    nextSessionToken = '',
     backendDocs,
     backendTables,
     demoMode = false,
   }) {
     setDbUri(nextDbUri)
     setLiveDbUri(nextLiveDbUri)
+    setSessionToken(demoMode ? '' : nextSessionToken)
     setIsDemo(demoMode)
     setProvider(nextProvider)
     setApiKey(nextApiKey)
@@ -211,9 +214,21 @@ export function WorkspaceProvider({ children }) {
     }
   }
 
-  function disconnectDb() {
+  async function disconnectDb() {
+    if (sessionToken) {
+      try {
+        await api.post(
+          '/api/disconnect',
+          {},
+          { headers: { 'X-Session-Token': sessionToken } }
+        )
+      } catch {
+        // Ignore offline/unauthenticated disconnect errors while wiping client RAM
+      }
+    }
     setDbUri('')
     setLiveDbUri('')
+    setSessionToken('')
     setIsDemo(false)
     setApiKey('')
     setConnected(false)
@@ -252,15 +267,21 @@ export function WorkspaceProvider({ children }) {
     }
 
     let reply = buildSmartReply(question)
-    if (dbUri) {
+    if (dbUri || sessionToken) {
       try {
-        const res = await api.post('/api/chat', {
-          question: question.trim(),
-          db_uri: dbUri,
-          live_db_uri: liveDbUri || null,
-          llm_provider: provider,
-          api_key: apiKey || null,
-        })
+        const headers = sessionToken ? { 'X-Session-Token': sessionToken } : undefined
+        const res = await api.post(
+          '/api/chat',
+          {
+            question: question.trim(),
+            thread_id: targetId,
+            db_uri: dbUri || null,
+            live_db_uri: liveDbUri || null,
+            llm_provider: provider,
+            api_key: apiKey || null,
+          },
+          { headers }
+        )
         if (res.data?.answer) {
           const hasSqlRows = Boolean(res.data.rows?.length)
           const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
@@ -322,16 +343,17 @@ export function WorkspaceProvider({ children }) {
       status: 'Indexed',
     }
 
-    if (dbUri) {
+    if (dbUri || sessionToken) {
       setUploadingFile(true)
       try {
         const form = new FormData()
         form.append('file', file)
-        form.append('db_uri', dbUri)
+        if (dbUri) form.append('db_uri', dbUri)
         form.append('category', scope === 'confidential' ? 'confidential' : 'general')
-        const res = await api.post('/api/upload-file', form, {
-          headers: { 'X-DB-URI': dbUri },
-        })
+        const headers = {}
+        if (dbUri) headers['X-DB-URI'] = dbUri
+        if (sessionToken) headers['X-Session-Token'] = sessionToken
+        const res = await api.post('/api/upload-file', form, { headers })
         const data = res.data || {}
         if (data.action === 'table_created') {
           uploadedEntry = {
@@ -388,11 +410,12 @@ export function WorkspaceProvider({ children }) {
 
   async function removeDocument(name) {
     setWorkspaceError('')
-    if (dbUri) {
+    if (dbUri || sessionToken) {
       try {
-        await api.delete(`/api/files/${encodeURIComponent(name)}`, {
-          headers: { 'X-DB-URI': dbUri },
-        })
+        const headers = {}
+        if (dbUri) headers['X-DB-URI'] = dbUri
+        if (sessionToken) headers['X-Session-Token'] = sessionToken
+        await api.delete(`/api/files/${encodeURIComponent(name)}`, { headers })
       } catch (err) {
         if (err?.response) {
           setWorkspaceError(formatApiError(err, `Failed to delete ${name}.`))
@@ -408,10 +431,16 @@ export function WorkspaceProvider({ children }) {
   }
 
   function signOut() {
+    if (sessionToken) {
+      api
+        .post('/api/disconnect', {}, { headers: { 'X-Session-Token': sessionToken } })
+        .catch(() => {})
+    }
     sessionStorage.removeItem('access_token')
     sessionStorage.removeItem('user')
     setDbUri('')
     setLiveDbUri('')
+    setSessionToken('')
     setIsDemo(false)
     setApiKey('')
     setConnected(false)

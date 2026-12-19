@@ -33,7 +33,7 @@ function LoginPage() {
     try {
       const payload = isLogin
         ? { email, password }
-        : { email, password, company_id: 'default', role: 'admin' }
+        : { email, password, company_id: 'default' }
 
       const response = await api.post(
         isLogin ? '/api/auth/login' : '/api/auth/register',

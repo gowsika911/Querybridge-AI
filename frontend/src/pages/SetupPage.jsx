@@ -64,6 +64,7 @@ function SetupPage() {
         nextLiveDbUri: liveDbUri.trim(),
         nextProvider: provider,
         nextApiKey: apiKey,
+        nextSessionToken: response.data?.session_token || '',
         backendDocs: response.data?.documents || [],
         backendTables: response.data?.tables || [],
         demoMode: false,
