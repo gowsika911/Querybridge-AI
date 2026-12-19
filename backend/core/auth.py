@@ -115,7 +115,7 @@ def register_user(
     email: str,
     password: str,
     company_id: str = "default",
-    role: str = "admin",
+    role: str = "viewer",
     db_uri: Optional[str] = None,
 ) -> dict[str, Any]:
     """Register a user storing ONLY the Argon2id hash (never plaintext password)."""
@@ -126,7 +126,7 @@ def register_user(
     pw_hash = hash_password(password)
     user_id = str(uuid.uuid4())
     clean_company = (company_id or "default").strip() or "default"
-    clean_role = role if role in {"admin", "staff", "viewer"} else "admin"
+    clean_role = role if role in {"admin", "staff", "viewer"} else "viewer"
 
     sa_uri = _resolve_auth_db_uri(db_uri)
     if sa_uri:

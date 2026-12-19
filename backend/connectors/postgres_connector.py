@@ -18,6 +18,7 @@ from backend.core.cache import (
     set_cached_schema,
 )
 from backend.core.config import normalize_db_uri, settings
+from backend.security.sql_validator import sql_validator
 from backend.core.supabase_init import SYSTEM_TABLES
 
 _TEXT_DATA_TYPES = frozenset(
@@ -278,6 +279,13 @@ def execute_readonly_sql(
     effective_timeout = int(timeout_ms or settings.sql_timeout_ms)
     if effective_timeout <= 0:
         effective_timeout = 5000
+
+    validation = sql_validator.validate_query(sql)
+
+    if not validation["valid"]:
+       raise ValueError(validation["message"])
+
+    sql = validation["query"]
 
     engine = get_engine(db_uri)
     try:

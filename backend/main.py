@@ -62,7 +62,7 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., description="User email address")
     password: str = Field(..., min_length=6, description="Plaintext password (hashed via Argon2id)")
     company_id: str = Field(default="default", description="Company / tenant identifier")
-    role: str = Field(default="admin", description="admin | staff | viewer")
+    
     db_uri: Optional[str] = Field(default=None, description="Optional central App DB URI")
 
 
@@ -187,7 +187,6 @@ def auth_register(payload: RegisterRequest) -> dict[str, Any]:
             email=payload.email,
             password=payload.password,
             company_id=payload.company_id,
-            role=payload.role,
             db_uri=payload.db_uri,
         )
         log_audit_event(
