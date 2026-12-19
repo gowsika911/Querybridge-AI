@@ -22,3 +22,6 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local Python 3.12 environment
+/backend/.venv312/
