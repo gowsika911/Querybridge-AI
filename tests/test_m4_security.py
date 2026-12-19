@@ -1,4 +1,6 @@
 import pytest
+from fastapi.testclient import TestClient
+from backend.main import app
 
 from backend.security.sql_validator import SQLValidator
 from backend.security.pii_masker import PIIMasker
@@ -113,3 +115,36 @@ def test_preserve_normal_text(masker):
 def test_handle_non_string_input(masker):
     assert masker.mask(None) is None
     assert masker.mask(12345) == 12345
+
+def test_public_registration_cannot_assign_admin_role():
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": "security_test_2026@example.com",
+            "password": "StrongPass123!",
+            "company_id": "security_test",
+            "role": "admin",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["user"]["role"] == "viewer"
+
+def test_reject_select_into_query(validator):
+    result = validator.validate_query(
+        "SELECT name INTO new_students FROM students"
+    )
+
+    assert result["valid"] is False
+    assert "SELECT INTO" in result["message"]
+
+
+def test_reject_select_for_update_query(validator):
+    result = validator.validate_query(
+        "SELECT * FROM students FOR UPDATE"
+    )
+
+    assert result["valid"] is False
+    assert "Locking" in result["message"]
