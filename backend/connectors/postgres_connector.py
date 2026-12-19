@@ -266,12 +266,15 @@ def delete_file_or_table(db_uri: str, target_name: str) -> dict:
     raise FileNotFoundError(f"No document or table named '{clean_name}' was found.")
 
 
+
 def execute_readonly_sql(
     db_uri: str,
     sql: str,
     timeout_ms: int | None = None,
+    params: dict[str, Any] | None = None,
 ) -> dict:
-    """Execute a validated SELECT query in a read-only transaction with statement timeout."""
+    """Execute a validated SELECT query with bound parameters."""
+
     effective_timeout = int(timeout_ms or settings.sql_timeout_ms)
     if effective_timeout <= 0:
         effective_timeout = 5000
@@ -280,14 +283,21 @@ def execute_readonly_sql(
     try:
         with engine.begin() as conn:
             conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
-            conn.execute(text(f"SET LOCAL statement_timeout = '{effective_timeout}'"))
-            result = conn.execute(text(sql))
+            conn.execute(
+                text(f"SET LOCAL statement_timeout = '{effective_timeout}'")
+            )
+
+            result = conn.execute(text(sql), params or {})
             columns = list(result.keys())
             raw_rows = result.fetchall()
             rows = [
-                {col: _serialize_value(val) for col, val in zip(columns, row)}
+                {
+                    col: _serialize_value(val)
+                    for col, val in zip(columns, row)
+                }
                 for row in raw_rows
             ]
+
             return {
                 "columns": columns,
                 "rows": rows,

@@ -1,3 +1,4 @@
+
 """End-to-end M3 answer orchestration connecting M1 connectors and M2 RAG."""
 
 from __future__ import annotations
@@ -89,8 +90,11 @@ def answer_question(
     if route in {"SQL", "HYBRID"} and schemas and llm is not None:
         pruned = prune_tables(question, schemas, top_n=5)
 
-        # Mask PII before sending the question to the SQL-generation LLM.
-        masked_sql_question, _ = _mask_pii_if_available(question)
+        # Keep the PII mapping in backend memory.
+        # Only masked question is sent to the SQL-generation LLM.
+        masked_sql_question, sql_pii_map = (
+            _mask_pii_if_available(question)
+        )
 
         try:
             sql_res = run_text_to_sql(
@@ -98,7 +102,9 @@ def answer_question(
                 pruned,
                 target_sql_uri,
                 llm,
+                pii_map=sql_pii_map,
             )
+
             sql_used = sql_res["sql"]
             rows = sql_res["result"]["rows"]
             total_tokens += int(sql_res["tokens_used"])
@@ -143,7 +149,7 @@ def answer_question(
             "tokens_used": total_tokens,
         }
 
-    # 8. Prepare context and question for the LLM.
+    # 8. Prepare context and question for the final LLM.
     raw_context = (
         f"SQL Rows ({len(rows)}): {rows[:25]}\n\n"
         f"Document Chunks: {chunks}"

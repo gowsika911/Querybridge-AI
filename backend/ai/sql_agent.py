@@ -1,5 +1,7 @@
 
-"""Metadata-only Text-to-SQL generator with schema validation and one retry."""
+"""Metadata-only Text-to-SQL generator with schema validation,
+PII-safe parameterized execution, and one retry.
+"""
 
 from __future__ import annotations
 
@@ -60,18 +62,15 @@ def _validate_schema_references(
     try:
         tree = sqlglot.parse_one(sql, read="postgres")
 
-        # Build an allowlist of table names.
         allowed_tables = {
             name.lower() for name in schema
         }
 
-        # CTE names are query aliases, not physical database tables.
         cte_names = {
             cte.alias_or_name.lower()
             for cte in tree.find_all(exp.CTE)
         }
 
-        # Reject unknown physical table references.
         for table in tree.find_all(exp.Table):
             table_name = table.name.lower()
 
@@ -83,7 +82,6 @@ def _validate_schema_references(
                     "SQL references a table outside the supplied schema."
                 )
 
-        # Validate column references using the supplied schema.
         qualify(
             tree,
             dialect="postgres",
@@ -118,22 +116,57 @@ def _schema_prompt_text(
     return "\n".join(lines)
 
 
+def _build_pii_params(
+    pii_map: dict[str, str] | None,
+) -> dict[str, str]:
+    """Convert masked PII tokens into safe SQL bind parameters."""
+
+    params: dict[str, str] = {}
+
+    for token, original in (pii_map or {}).items():
+        match = re.fullmatch(
+            r"\[PII_([1-9]\d*)\]",
+            token,
+        )
+
+        if not match or not isinstance(original, str):
+            raise ValueError("Invalid PII mapping.")
+
+        parameter_name = f"pii_{match.group(1)}"
+
+        if parameter_name in params:
+            raise ValueError("Duplicate PII parameter.")
+
+        params[parameter_name] = original
+
+    return params
+
+
 def run_text_to_sql(
     question: str,
     pruned_schemas: list[dict[str, Any]],
     db_uri: str,
     llm: BaseLLMClient,
+    pii_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Generate and execute a read-only SQL query with one retry."""
+    """Generate and execute a read-only, parameterized SQL query."""
 
     schema_text = _schema_prompt_text(pruned_schemas)
+
+    # Original PII values are kept in backend memory only.
+    pii_params = _build_pii_params(pii_map)
 
     system_prompt = (
         "You are a PostgreSQL Text-to-SQL generator. "
         "Output ONLY one valid read-only SELECT query using exact "
         "table and column names from the supplied schema. "
         "Always add LIMIT 50 for non-aggregate queries. "
-        "Never query qb_* system tables or write mutations."
+        "Never query qb_* system tables or write mutations. "
+        "If the question contains PII placeholders such as [PII_1], "
+        "use the corresponding named SQL bind parameter :pii_1. "
+        "Never reproduce original sensitive values. "
+        "Never put PII placeholder text inside SQL string literals. "
+        "Never invent parameter names."
     )
 
     user_prompt = (
@@ -150,6 +183,7 @@ def run_text_to_sql(
             prompt += (
                 "\n\nThe previous query failed validation or execution. "
                 "Revise the SQL using only the supplied schema. "
+                "Use the correct named bind parameters for PII tokens. "
                 "Output ONLY SQL."
             )
 
@@ -173,10 +207,33 @@ def run_text_to_sql(
                 pruned_schemas,
             )
 
-            # Step 3: Execute only after both validations succeed.
+            # Step 3: Extract named SQL bind parameters.
+            tree = sqlglot.parse_one(
+                safe_sql,
+                read="postgres",
+            )
+
+            placeholders = {
+                node.name
+                for node in tree.find_all(exp.Placeholder)
+            }
+
+            # Only parameters backed by the server-side PII map
+            # are allowed to reach database execution.
+            if not placeholders.issubset(pii_params):
+                raise ValueError(
+                    "SQL contains an unknown PII parameter."
+                )
+
+            # Step 4: Execute with bound parameters.
+            # Never insert original PII into the SQL string.
             db_result = execute_readonly_sql(
                 db_uri,
-                safe_sql
+                safe_sql,
+                params={
+                    name: pii_params[name]
+                    for name in placeholders
+                },
             )
 
             return {
@@ -186,6 +243,8 @@ def run_text_to_sql(
             }
 
         except Exception:
+            # Do not expose database errors or sensitive values
+            # to the LLM or the user.
             continue
 
     raise ValueError(
