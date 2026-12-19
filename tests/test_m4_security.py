@@ -148,3 +148,32 @@ def test_reject_select_for_update_query(validator):
 
     assert result["valid"] is False
     assert "Locking" in result["message"]
+def test_reject_nested_select_for_update_query(validator):
+    result = validator.validate_query(
+        "SELECT * FROM (SELECT name FROM students FOR UPDATE) AS s"
+    )
+
+    assert result["valid"] is False
+    assert "Locking" in result["message"]
+
+
+def test_reject_nested_select_into_query(validator):
+    result = validator.validate_query(
+        "SELECT * FROM (SELECT name INTO new_students FROM students) AS s"
+    )
+
+    assert result["valid"] is False
+    assert "SELECT INTO" in result["message"]
+
+
+def test_mask_phone_with_country_code(masker):
+    result = masker.mask("Phone: +91 9876543210")
+    assert "[PHONE_MASKED]" in result
+    assert "+91" not in result
+    assert "9876543210" not in result
+
+
+def test_mask_phone_with_country_code_hyphen(masker):
+    result = masker.mask("Phone: +91-9876543210")
+    assert "[PHONE_MASKED]" in result
+    assert "9876543210" not in result

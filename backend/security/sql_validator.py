@@ -42,20 +42,21 @@ class SQLValidator:
                     "valid": False,
                     "message": "Only SELECT queries are allowed."
                 }
+                          # Check every SELECT, including nested SELECT queries
+            for select in parsed.find_all(exp.Select):
                 # Block SELECT INTO queries
-            if parsed.args.get("into"):
-                return {
-                    "valid": False,
-                    "message": "SELECT INTO queries are not allowed."
-                }
+                if select.args.get("into"):
+                    return {
+                        "valid": False,
+                        "message": "SELECT INTO queries are not allowed."
+                    }
 
-               # Block row-locking queries
-            if parsed.args.get("locks"):
-                return {
-                   "valid": False,
-                "message": "Locking queries are not allowed."
-               }
-
+                # Block row-locking queries
+                if select.args.get("locks"):
+                    return {
+                        "valid": False,
+                        "message": "Locking queries are not allowed."
+                    }
             for table in parsed.find_all(exp.Table):
                 if table.db and table.db.lower() in self.BLOCKED_SCHEMAS:
                     return {
