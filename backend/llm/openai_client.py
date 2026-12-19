@@ -1,5 +1,5 @@
 
-"""OpenAI-compatible / Groq Llama 3.3 70B fallback adapter."""
+"""OpenAI-compatible / Groq Llama 3.3 and Ollama provider adapters."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from openai import OpenAI
 
 from backend.llm.base import BaseLLMClient
 from backend.llm.gemini_client import GeminiClient
+from backend.llm.ollama_client import OllamaClient
 
 
 class OpenAICompatibleClient(BaseLLMClient):
@@ -25,14 +26,14 @@ class OpenAICompatibleClient(BaseLLMClient):
 
         self._client = OpenAI(
             api_key=api_key.strip(),
-            base_url=base_url
+            base_url=base_url,
         )
         self._model = model
 
     def generate(
         self,
         system_prompt: str,
-        user_prompt: str
+        user_prompt: str,
     ) -> dict[str, Any]:
 
         resp = self._client.chat.completions.create(
@@ -52,38 +53,46 @@ class OpenAICompatibleClient(BaseLLMClient):
             getattr(
                 getattr(resp, "usage", None),
                 "total_tokens",
-                0
+                0,
             ) or 0
         )
 
         return {
             "text": text,
-            "tokens_used": tokens
+            "tokens_used": tokens,
         }
 
 
 def build_llm_client(
     provider: str,
-    api_key: str | None
+    api_key: str | None,
 ) -> BaseLLMClient | None:
-    """Select Gemini, Groq or OpenAI based on provider."""
-
-    if not (api_key or "").strip():
-        return None
+    """Select Gemini, Groq, OpenAI or local Ollama."""
 
     p = (provider or "gemini").strip().lower()
+
+    # Ollama is local and does not require an API key.
+    if p == "ollama":
+        return OllamaClient()
+
+    # Cloud providers require an API key.
+    if not (api_key or "").strip():
+        return None
 
     if p in {"groq", "llama"}:
         return OpenAICompatibleClient(
             api_key=api_key,
-            model="llama-3.3-70b-versatile"
+            model="llama-3.3-70b-versatile",
         )
 
     if p == "openai":
         return OpenAICompatibleClient(
             api_key=api_key,
             model="gpt-4o-mini",
-            base_url=None
+            base_url=None,
         )
 
-    return GeminiClient(api_key=api_key)
+    if p == "gemini":
+        return GeminiClient(api_key=api_key)
+
+    raise ValueError(f"Unsupported LLM provider: {p}")
