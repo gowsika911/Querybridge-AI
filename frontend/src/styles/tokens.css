@@ -1,0 +1,108 @@
+/* ==========================================================================
+   QueryBridge AI — Design System Tokens (60-30-10 Color Architecture)
+   - 60% Whitish-Lavender Surfaces (#FCFBFF, #F6F4FC, #FFFFFF)
+   - 30% Brand Purple Palette (#5B21B6, #7C3AED, #6D28D9, #EDE9FE)
+   - 10% Trust & Contrast Accents: Emerald Mint (#059669 / #10B981) + Obsidian Ink (#130A29)
+   ========================================================================== */
+
+:root {
+  /* Brand & Surface Colors (60% Base) */
+  --qb-bg: #EEE7FF;
+  --qb-bg-soft: #F8F6FF;
+  --qb-surface: rgba(255, 255, 255, 0.88);
+  --qb-surface-solid: #FFFFFF;
+  --qb-surface-muted: #F3EDFC;
+
+  /* Purple Palette (30% Brand) */
+  --qb-purple: #6929C4;
+  --qb-purple-2: #8538E8;
+  --qb-purple-3: #6025C9;
+  --qb-purple-silk: rgb(121, 84, 214);
+  --qb-purple-accent: #9333EA;
+  --qb-purple-light: #A78BFA;
+  --qb-purple-soft: #C4B5FD;
+  --qb-purple-tint: #EDE9FE;
+  --qb-purple-dark: #4C1D95;
+  --qb-purple-deep: #170733;
+  --qb-purple-ink: #090316;
+
+  /* Text Ink Scale (Obsidian High Contrast) */
+  --qb-ink: #171329;
+  --qb-ink-2: #433960;
+  --qb-ink-3: #6B6188;
+
+  /* Borders */
+  --qb-border: rgba(255, 255, 255, 0.85);
+  --qb-border-subtle: #E4DCFA;
+  --qb-border-strong: #CBBCEB;
+
+  /* 10% Accent & Semantic Status (Emerald Mint for Verified/Live Security) */
+  --qb-emerald: #059669;
+  --qb-emerald-live: #10B981;
+  --qb-emerald-soft: #ECFDF5;
+  --qb-emerald-border: #A7F3D0;
+  --qb-emerald-mint: #6EE7B7;
+
+  --qb-amber: #D97706;
+  --qb-amber-soft: #FEF3C7;
+  --qb-amber-border: #F59E0B;
+
+  --qb-rose: #DC2626;
+  --qb-rose-soft: #FEF2F2;
+  --qb-rose-border: #FCA5A5;
+
+  /* Typography */
+  --qb-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --qb-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Type Scale */
+  --qb-text-hero: clamp(32px, 4.4vw, 56px);
+  --qb-text-h1: clamp(26px, 2.8vw, 34px);
+  --qb-text-h2: clamp(19px, 2.3vw, 26px);
+  --qb-text-h3: 15px;
+  --qb-text-body-lg: 15.5px;
+  --qb-text-body: 13.5px;
+  --qb-text-sm: 12.5px;
+  --qb-text-xs: 11px;
+
+  /* Radii */
+  --qb-radius-sm: 8px;
+  --qb-radius-md: 12px;
+  --qb-radius-lg: 18px;
+  --qb-radius-xl: 22px;
+  --qb-radius-pill: 999px;
+
+  /* Shadows */
+  --qb-shadow-pill: 0 8px 20px -6px rgba(23, 7, 51, 0.14);
+  --qb-shadow-glass: 0 20px 46px -14px rgba(23, 7, 51, 0.2), 0 1px 0 rgba(255, 255, 255, 0.92) inset;
+  --qb-shadow-card: 0 12px 30px -12px rgba(23, 7, 51, 0.16);
+  --qb-shadow-dark: 0 22px 48px -12px rgba(23, 7, 51, 0.48);
+  --qb-shadow-btn: 0 8px 18px -4px rgba(91, 33, 182, 0.44);
+  --qb-shadow-modal: 0 28px 64px rgba(21, 12, 43, 0.38);
+}
+
+@keyframes qbDiamondFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1.02);
+  }
+  50% {
+    transform: translateY(-12px) scale(1.02);
+  }
+}
+
+@keyframes qbPanelFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qb-diamond-float {
+    animation: none !important;
+  }
+}
