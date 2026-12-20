@@ -1,5 +1,5 @@
 
-"""Google Gemini 2.5 Flash client using BYOK API key."""
+"""Google Gemini client using BYOK API key and live-verified fallback models."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ class GeminiClient(BaseLLMClient):
 
     _FALLBACK_MODELS = (
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         "gemini-3.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
+        "gemini-4-helium",
+        "gemini-helium",
     )
 
     def __init__(
@@ -30,7 +31,7 @@ class GeminiClient(BaseLLMClient):
             raise ValueError("Gemini API key is required.")
 
         self._client = genai.Client(api_key=api_key.strip())
-        self._model = model
+        self._model = (model or "gemini-3.5-flash-lite").strip()
 
     def generate(
         self,

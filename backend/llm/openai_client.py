@@ -1,15 +1,21 @@
 
-"""OpenAI-compatible / Groq Llama 3.3 and Ollama provider adapters."""
+"""OpenAI-compatible / Groq, OpenAI, Gemini, and Ollama provider adapters & live model discovery."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
+import httpx
+from google import genai
+from google.genai import types
 from openai import OpenAI
 
 from backend.llm.base import BaseLLMClient
 from backend.llm.gemini_client import GeminiClient
 from backend.llm.ollama_client import OllamaClient
+
+_AUDIO_OR_GUARD_MARKERS = ("whisper", "playai-tts", "orpheus", "distil-whisper")
 
 
 class OpenAICompatibleClient(BaseLLMClient):
@@ -63,9 +69,160 @@ class OpenAICompatibleClient(BaseLLMClient):
         }
 
 
+def _probe_gemini_model(client: genai.Client, model_id: str) -> tuple[str, str]:
+    """Return ('ok' | 'busy' | 'unavailable', reason) for one Gemini model."""
+    try:
+        client.models.generate_content(model=model_id, contents="OK")
+        return ("ok", "verified")
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "404" in msg or "not_found" in msg or "no longer available" in msg:
+            return ("unavailable", "404_not_found")
+        if "429" in msg or "resource_exhausted" in msg or "quota" in msg:
+            return ("unavailable", "429_quota")
+        if "api_key_invalid" in msg or "api key not valid" in msg or "403" in msg or "401" in msg:
+            raise ValueError("Invalid Gemini API key.") from exc
+        return ("busy", "transient")
+
+
+def list_provider_models(
+    provider: str,
+    api_key: str,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Discover active, valid models associated with the supplied BYOK API key."""
+    p = (provider or "gemini").strip().lower()
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("API key is required to list available models.")
+
+    if p == "gemini":
+        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=5_000))
+        try:
+            raw_models = list(client.models.list())
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "api" in msg and ("invalid" in msg or "403" in msg or "401" in msg or "400" in msg):
+                raise ValueError("Invalid Gemini API key.") from exc
+            raise ValueError(f"Failed to query Gemini models: {exc}") from exc
+
+        candidates: list[dict[str, str]] = []
+        for m in raw_models:
+            actions = getattr(m, "supported_actions", None) or []
+            name = (getattr(m, "name", "") or "").replace("models/", "")
+            if (
+                "generateContent" in actions
+                and "gemini" in name.lower()
+                and "image" not in name.lower()
+                and "nano-banana" not in name.lower()
+            ):
+                candidates.append(
+                    {
+                        "id": name,
+                        "label": getattr(m, "display_name", None) or name,
+                    }
+                )
+
+        if not verify:
+            return {
+                "provider": "gemini",
+                "models": [{"id": c["id"], "label": c["label"], "status": "listed"} for c in candidates],
+                "default_model": candidates[0]["id"] if candidates else "gemini-3.5-flash-lite",
+            }
+
+        preferred_order = {
+            "gemini-3.5-flash-lite": 0,
+            "gemini-3.1-flash-lite": 1,
+            "gemini-3.5-flash": 2,
+            "gemini-4-helium": 3,
+            "gemini-helium": 4,
+        }
+        verified_ok: list[dict[str, str]] = []
+        non_dead: list[dict[str, str]] = []
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {pool.submit(_probe_gemini_model, client, c["id"]): c for c in candidates}
+            for fut in as_completed(futs):
+                c = futs[fut]
+                status, _ = fut.result()
+                if status == "ok":
+                    verified_ok.append({"id": c["id"], "label": c["label"], "status": "verified"})
+                elif status == "busy":
+                    non_dead.append({"id": c["id"], "label": f"{c['label']} (High demand)", "status": "busy"})
+
+        chosen = verified_ok if verified_ok else non_dead
+        chosen.sort(key=lambda item: (preferred_order.get(item["id"], 99), item["id"]))
+        return {
+            "provider": "gemini",
+            "models": chosen,
+            "default_model": chosen[0]["id"] if chosen else "",
+        }
+
+    if p in {"groq", "llama"}:
+        resp = httpx.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=10.0,
+        )
+        if resp.status_code in (401, 403):
+            raise ValueError("Invalid Groq API key.")
+        if resp.status_code >= 400:
+            raise ValueError(f"Groq models check failed ({resp.status_code}).")
+        data = resp.json().get("data") or []
+        groq_preferred = {
+            "llama-3.3-70b-versatile": 0,
+            "llama-3.1-8b-instant": 1,
+            "openai/gpt-oss-120b": 2,
+            "openai/gpt-oss-20b": 3,
+        }
+        models = []
+        for item in data:
+            mid = str(item.get("id") or "").strip()
+            if not mid:
+                continue
+            if item.get("active") is False:
+                continue
+            if any(marker in mid.lower() for marker in _AUDIO_OR_GUARD_MARKERS):
+                continue
+            models.append({"id": mid, "label": mid, "status": "verified"})
+        models.sort(key=lambda item: (groq_preferred.get(item["id"], 99), item["id"]))
+        return {
+            "provider": "groq",
+            "models": models,
+            "default_model": models[0]["id"] if models else "",
+        }
+
+    if p == "openai":
+        resp = httpx.get(
+            "https://api.openai.com/v1/models",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=10.0,
+        )
+        if resp.status_code in (401, 403):
+            raise ValueError("Invalid OpenAI API key.")
+        if resp.status_code >= 400:
+            raise ValueError(f"OpenAI models check failed ({resp.status_code}).")
+        data = resp.json().get("data") or []
+        models = []
+        for item in data:
+            mid = str(item.get("id") or "").strip()
+            low = mid.lower()
+            if low.startswith(("gpt-", "o1", "o3", "o4", "chatgpt-")) and "audio" not in low and "realtime" not in low and "tts" not in low and "transcribe" not in low:
+                models.append({"id": mid, "label": mid, "status": "verified"})
+        models.sort(key=lambda item: item["id"])
+        return {
+            "provider": "openai",
+            "models": models,
+            "default_model": "gpt-4o-mini" if any(m["id"] == "gpt-4o-mini" for m in models) else (models[0]["id"] if models else ""),
+        }
+
+    raise ValueError(f"Unsupported LLM provider: {p}")
+
+
 def build_llm_client(
     provider: str,
     api_key: str | None,
+    model: str | None = None,
 ) -> BaseLLMClient | None:
     """Select Gemini, Groq, OpenAI or local Ollama."""
 
@@ -79,20 +236,25 @@ def build_llm_client(
     if not (api_key or "").strip():
         return None
 
+    chosen_model = (model or "").strip()
+
     if p in {"groq", "llama"}:
         return OpenAICompatibleClient(
             api_key=api_key,
-            model="llama-3.3-70b-versatile",
+            model=chosen_model or "llama-3.3-70b-versatile",
         )
 
     if p == "openai":
         return OpenAICompatibleClient(
             api_key=api_key,
-            model="gpt-4o-mini",
+            model=chosen_model or "gpt-4o-mini",
             base_url=None,
         )
 
     if p == "gemini":
-        return GeminiClient(api_key=api_key)
+        return GeminiClient(
+            api_key=api_key,
+            model=chosen_model or "gemini-3.5-flash-lite",
+        )
 
     raise ValueError(f"Unsupported LLM provider: {p}")

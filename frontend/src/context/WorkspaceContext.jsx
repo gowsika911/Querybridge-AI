@@ -30,6 +30,7 @@ export function WorkspaceProvider({ children }) {
   const [liveDbUri, setLiveDbUri] = useState('')
   const [sessionToken, setSessionToken] = useState('')
   const [provider, setProvider] = useState('gemini')
+  const [llmModel, setLlmModel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [connected, setConnected] = useState(false)
   const [lockedThread, setLockedThread] = useState(true)
@@ -62,6 +63,7 @@ export function WorkspaceProvider({ children }) {
     nextDbUri = '',
     nextLiveDbUri = '',
     nextProvider = 'gemini',
+    nextLlmModel = '',
     nextApiKey = '',
     nextSessionToken = '',
     backendDocs,
@@ -71,6 +73,7 @@ export function WorkspaceProvider({ children }) {
     setLiveDbUri(nextLiveDbUri)
     setSessionToken(nextSessionToken)
     setProvider(nextProvider)
+    setLlmModel(nextLlmModel)
     setApiKey(nextApiKey)
     setWorkspaceError('')
     setConnected(Boolean(nextDbUri.trim() || nextLiveDbUri.trim()))
@@ -96,6 +99,7 @@ export function WorkspaceProvider({ children }) {
     setDbUri('')
     setLiveDbUri('')
     setSessionToken('')
+    setLlmModel('')
     setApiKey('')
     setConnected(false)
     setLockedThread(true)
@@ -147,6 +151,7 @@ export function WorkspaceProvider({ children }) {
           db_uri: dbUri || null,
           live_db_uri: liveDbUri || null,
           llm_provider: provider,
+          llm_model: llmModel || null,
           api_key: apiKey || null,
         },
         { headers }
@@ -309,6 +314,7 @@ export function WorkspaceProvider({ children }) {
     setDbUri('')
     setLiveDbUri('')
     setSessionToken('')
+    setLlmModel('')
     setApiKey('')
     setConnected(false)
     setLockedThread(true)
@@ -328,6 +334,7 @@ export function WorkspaceProvider({ children }) {
         hasSupabase,
         hasLiveDb,
         provider,
+        llmModel,
         connected,
         lockedThread,
         supabaseGateOpen,

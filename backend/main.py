@@ -73,13 +73,20 @@ class LoginRequest(BaseModel):
 
 
 class ConnectSupabaseRequest(BaseModel):
-    db_uri: str = Field(..., description="User's Supabase Session Pooler PostgreSQL URI (Zone 2)")
+    db_uri: Optional[str] = Field(default=None, description="Primary PostgreSQL / Supabase URI (Zone 2)")
     live_db_uri: Optional[str] = Field(
         default=None,
         description="Optional read-only Company Live PostgreSQL URI (Zone 3)",
     )
-    llm_provider: Optional[str] = Field(default="gemini", description="gemini | openai | ollama")
+    llm_provider: Optional[str] = Field(default="gemini", description="gemini | groq | openai | ollama")
+    llm_model: Optional[str] = Field(default=None, description="Selected LLM model ID")
     api_key: Optional[str] = Field(default=None, description="User's runtime LLM API key")
+
+
+class ModelsRequest(BaseModel):
+    llm_provider: str = Field(default="gemini", description="gemini | groq | openai")
+    api_key: str = Field(..., min_length=1, description="Runtime BYOK API key (never persisted)")
+    verify: bool = Field(default=True, description="Probe candidate models to filter deprecated 404 models")
 
 
 class ChatRequest(BaseModel):
@@ -87,7 +94,8 @@ class ChatRequest(BaseModel):
     thread_id: Optional[str] = Field(default=None, description="Existing or new chat thread ID")
     db_uri: Optional[str] = Field(default=None, description="Optional direct Supabase URI (prefer X-Session-Token)")
     live_db_uri: Optional[str] = Field(default=None, description="Optional read-only Company Live URI")
-    llm_provider: str = Field(default="gemini", description="gemini | openai | ollama")
+    llm_provider: str = Field(default="gemini", description="gemini | groq | openai | ollama")
+    llm_model: Optional[str] = Field(default=None, description="Optional selected model ID")
     api_key: Optional[str] = Field(default=None, description="Optional runtime LLM API key")
     category: Optional[str] = Field(default=None, description="Optional document category filter")
     doc_year: Optional[int] = Field(default=None, description="Optional document year filter")
@@ -228,38 +236,60 @@ def auth_login(payload: LoginRequest) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Login failed: {exc}") from exc
 
 
+@app.post("/api/models")
+def discover_provider_models(payload: ModelsRequest) -> dict[str, Any]:
+    """List verified active models for the entered Gemini, Groq, or OpenAI API key."""
+    try:
+        from backend.llm.openai_client import list_provider_models
+
+        return list_provider_models(
+            provider=payload.llm_provider,
+            api_key=payload.api_key,
+            verify=payload.verify,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Model lookup failed: {exc}") from exc
+
+
 @app.post("/api/connect-supabase")
 def connect_supabase(
     payload: ConnectSupabaseRequest,
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Connect User Supabase (Zone 2) + optional Company Live RO DB (Zone 3) and mint RAM session_token."""
+    """Connect User Postgres / Supabase + optional Company Live RO DB and mint RAM session_token."""
     t0 = time.monotonic()
+    primary_uri = (payload.db_uri or payload.live_db_uri or "").strip()
+    if not primary_uri:
+        raise HTTPException(status_code=400, detail="Database URI is required.")
+
     try:
-        conn_info = test_connection(payload.db_uri)
-        init_info = init_user_supabase(payload.db_uri)
-        tables = discover_schema(payload.db_uri, include_samples=False, use_cache=False)
-        documents = list_documents(payload.db_uri)
+        conn_info = test_connection(primary_uri)
+        init_info = init_user_supabase(primary_uri)
+        tables = discover_schema(primary_uri, include_samples=False, use_cache=False)
+        documents = list_documents(primary_uri)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        safe_uri = redact_db_uri(payload.db_uri)
+        safe_uri = redact_db_uri(primary_uri)
         raise HTTPException(
             status_code=502,
-            detail=f"Could not connect or initialize Supabase ({safe_uri}): {exc}",
+            detail=f"Could not connect or initialize Database ({safe_uri}): {exc}",
         ) from exc
 
     live_tables: list[dict] = []
     live_connected = False
-    if payload.live_db_uri and payload.live_db_uri.strip():
+    extra_live = (payload.live_db_uri or "").strip()
+    if extra_live and extra_live != primary_uri:
         try:
-            test_connection(payload.live_db_uri)
+            test_connection(extra_live)
             live_tables = discover_schema(
-                payload.live_db_uri, include_samples=False, use_cache=False
+                extra_live, include_samples=False, use_cache=False
             )
             live_connected = True
         except Exception as exc:
-            safe_live = redact_db_uri(payload.live_db_uri)
+            safe_live = redact_db_uri(extra_live)
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not connect Company Live DB ({safe_live}): {exc}",
@@ -270,12 +300,13 @@ def connect_supabase(
     session_token = create_session(
         company_id=cid,
         user_id=uid,
-        db_uri=payload.db_uri,
-        live_db_uri=payload.live_db_uri or "",
+        db_uri=primary_uri,
+        live_db_uri=extra_live if extra_live != primary_uri else "",
         llm_provider=payload.llm_provider or "gemini",
         api_key=payload.api_key or "",
+        llm_model=payload.llm_model or "",
     )
-    fingerprint = compute_db_fingerprint(payload.db_uri, payload.live_db_uri or "")
+    fingerprint = compute_db_fingerprint(primary_uri, extra_live if extra_live != primary_uri else "")
     log_audit_event(
         settings.app_db_url,
         cid,
@@ -572,6 +603,16 @@ def chat(
 
     provider = vault_provider if x_session_token else payload.llm_provider
     api_key = vault_key if x_session_token else payload.api_key
+    llm_model = payload.llm_model
+    if x_session_token and not llm_model:
+        try:
+            sess_meta = get_session(
+                x_session_token,
+                expected_company_id=user["company_id"] if user else None,
+            )
+            llm_model = sess_meta.get("llm_model") or None
+        except PermissionError:
+            llm_model = None
 
     result: Optional[dict[str, Any]] = None
     try:
@@ -585,6 +626,7 @@ def chat(
             api_key=api_key,
             category=payload.category,
             doc_year=payload.doc_year,
+            llm_model=llm_model,
         )
     except ImportError:
         pass

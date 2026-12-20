@@ -25,3 +25,5 @@ Thumbs.db
 
 # Local Python 3.12 environment
 /backend/.venv312/
+.vercel
+.env*

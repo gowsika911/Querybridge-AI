@@ -54,6 +54,7 @@ def answer_question(
     api_key: str | None = None,
     category: str | None = None,
     doc_year: int | None = None,
+    llm_model: str | None = None,
 ) -> dict[str, Any]:
     """Orchestrate SQL, VECTOR and HYBRID question answering."""
 
@@ -79,7 +80,7 @@ def answer_question(
     )
 
     # 3. Initialize the selected LLM provider.
-    llm = build_llm_client(llm_provider, api_key)
+    llm = build_llm_client(llm_provider, api_key, model=llm_model)
 
     sql_used: str | None = None
     rows: list[dict[str, Any]] = []

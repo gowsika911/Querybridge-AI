@@ -21,6 +21,7 @@ class VaultEntry:
     llm_provider: str
     enc_api_key: str
     expires_at: float
+    llm_model: str = ""
 
 
 _LOCK = threading.Lock()
@@ -55,6 +56,7 @@ def create_session(
     llm_provider: str = "gemini",
     api_key: str = "",
     ttl_sec: int = 1800,
+    llm_model: str = "",
 ) -> str:
     """Store Fernet-encrypted credentials in Server RAM under an opaque token."""
     token = secrets.token_urlsafe(32)
@@ -66,6 +68,7 @@ def create_session(
         llm_provider=(llm_provider or "gemini").strip() or "gemini",
         enc_api_key=encrypt_secret((api_key or "").strip()),
         expires_at=time.monotonic() + max(60, ttl_sec),
+        llm_model=(llm_model or "").strip(),
     )
     with _LOCK:
         _purge_expired_locked()
@@ -91,6 +94,7 @@ def get_session(token: str, expected_company_id: str | None = None, ttl_sec: int
             "db_uri": decrypt_secret(entry.enc_db_uri),
             "live_db_uri": decrypt_secret(entry.enc_live_db_uri),
             "llm_provider": entry.llm_provider,
+            "llm_model": entry.llm_model,
             "api_key": decrypt_secret(entry.enc_api_key),
         }
 
