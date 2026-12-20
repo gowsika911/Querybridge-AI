@@ -36,7 +36,11 @@ from backend.core.config import redact_db_uri, settings
 from backend.core.session_vault import (
     compute_db_fingerprint,
     create_session,
+    delete_session_doc,
     get_session,
+    list_session_docs,
+    save_session_doc,
+    search_session_docs,
     wipe_session,
 )
 from backend.core.supabase_init import init_user_supabase
@@ -440,9 +444,9 @@ async def upload_file(
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
     if not effective_uri:
         effective_uri = (x_db_uri or "").strip()
-    if not effective_uri and storage_scope.strip().lower() == "general" and settings.app_db_url:
+    if not effective_uri and not x_session_token and storage_scope.strip().lower() == "general" and settings.app_db_url:
         effective_uri = settings.app_db_url
-    if not effective_uri:
+    if not effective_uri and not x_session_token:
         raise HTTPException(
             status_code=400,
             detail="X-Session-Token, db_uri form field, or X-DB-URI header is required.",
@@ -470,7 +474,70 @@ async def upload_file(
     cid = user["company_id"] if user else "default"
     uid = user["sub"] if user else "anonymous"
     try:
-        if ext in TABULAR_EXTENSIONS:
+        if not effective_uri and x_session_token:
+            expected_cid = user["company_id"] if user else None
+            if ext in TABULAR_EXTENSIONS:
+                import io
+                import pandas as pd
+
+                df = (
+                    pd.read_csv(io.BytesIO(file_bytes))
+                    if ext == ".csv"
+                    else pd.read_excel(io.BytesIO(file_bytes))
+                )
+                preview_lines = [
+                    f"Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
+                    df.head(60).to_string(index=False),
+                ]
+                from backend.rag.chunker import chunk_pages
+
+                ram_chunks = chunk_pages(
+                    [{"page": 1, "text": "\n".join(preview_lines)}],
+                    filename,
+                )
+                save_session_doc(
+                    x_session_token,
+                    filename,
+                    ram_chunks,
+                    file_type=ext.lstrip("."),
+                    category=category,
+                    expected_company_id=expected_cid,
+                )
+                out = {
+                    "filename": filename,
+                    "file_type": ext.lstrip("."),
+                    "chunk_count": len(ram_chunks),
+                    "row_count": int(len(df)),
+                    "ocr_pages": 0,
+                    "category": category,
+                    "storage": "session_ram",
+                    "action": "indexed_in_ram",
+                }
+            else:
+                from backend.rag.chunker import chunk_pages
+                from backend.rag.doc_parser import parse_document
+
+                pages = parse_document(filename, file_bytes)
+                ram_chunks = chunk_pages(pages, filename)
+                ocr_pages = sum(1 for p in pages if p.get("ocr_used"))
+                save_session_doc(
+                    x_session_token,
+                    filename,
+                    ram_chunks,
+                    file_type=ext.lstrip("."),
+                    category=category,
+                    expected_company_id=expected_cid,
+                )
+                out = {
+                    "filename": filename,
+                    "file_type": ext.lstrip("."),
+                    "chunk_count": len(ram_chunks),
+                    "ocr_pages": ocr_pages,
+                    "category": category,
+                    "storage": "session_ram",
+                    "action": "indexed_in_ram",
+                }
+        elif ext in TABULAR_EXTENSIONS:
             out = load_tabular_file(effective_uri, filename, file_bytes)
         else:
             try:
@@ -515,8 +582,11 @@ def get_files(
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """List synced documents and SQL tables currently inside the user's Supabase DB."""
+    """List synced documents and SQL tables currently inside the user's Supabase DB or RAM session."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri and x_session_token:
+        docs = list_session_docs(x_session_token, expected_company_id=user["company_id"] if user else None)
+        return {"documents": docs, "tables": []}
     if not effective_uri:
         raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
@@ -543,6 +613,15 @@ def remove_file(
 ) -> dict[str, Any]:
     """Delete an indexed document (cascade chunks) or drop a user-uploaded SQL table."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri and x_session_token:
+        removed = delete_session_doc(
+            x_session_token,
+            target_name,
+            expected_company_id=user["company_id"] if user else None,
+        )
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"File '{target_name}' not found.")
+        return {"deleted": target_name, "kind": "session_ram"}
     if not effective_uri:
         raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
@@ -622,6 +701,15 @@ def chat(
         except PermissionError:
             llm_model = None
 
+    session_chunks: list[dict[str, Any]] = []
+    if not effective_db and not effective_live and x_session_token:
+        session_chunks = search_session_docs(
+            x_session_token,
+            payload.question,
+            top_k=6,
+            expected_company_id=user["company_id"] if user else None,
+        )
+
     result: Optional[dict[str, Any]] = None
     try:
         from backend.ai.answer_engine import answer_question  # type: ignore
@@ -635,6 +723,7 @@ def chat(
             category=payload.category,
             doc_year=payload.doc_year,
             llm_model=llm_model,
+            session_chunks=session_chunks or None,
         )
     except ImportError:
         pass

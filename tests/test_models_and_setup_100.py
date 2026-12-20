@@ -327,3 +327,45 @@ def test_connect_supabase_allows_api_key_without_db_uri(key_only_payload: dict):
     sess = get_session(body["session_token"])
     assert sess["db_uri"] == ""
     assert sess["api_key"] == key_only_payload["api_key"]
+
+
+def test_session_ram_upload_list_chat_and_delete_without_db():
+    clear_vault_for_tests()
+    conn_res = client.post(
+        "/api/connect-supabase",
+        json={"db_uri": None, "llm_provider": "groq", "llm_model": "llama-3.3-70b-versatile", "api_key": "gsk_live_test"},
+    )
+    assert conn_res.status_code == 200
+    sess_tok = conn_res.json()["session_token"]
+    headers = {"X-Session-Token": sess_tok}
+
+    up_res = client.post(
+        "/api/upload-file",
+        headers=headers,
+        files={"file": ("quarterly.csv", b"region,revenue\nNorth America,4200000\n", "text/csv")},
+    )
+    assert up_res.status_code == 200
+    up_body = up_res.json()
+    assert up_body["storage"] == "session_ram"
+    assert up_body["action"] == "indexed_in_ram"
+    assert up_body["row_count"] == 1
+
+    files_res = client.get("/api/files", headers=headers)
+    assert files_res.status_code == 200
+    assert files_res.json()["documents"][0]["filename"] == "quarterly.csv"
+
+    fake_llm = MagicMock()
+    fake_llm.generate.return_value = {"text": "North America revenue is 4200000 [quarterly.csv p.1].", "tokens_used": 25}
+    with patch("backend.ai.answer_engine.build_llm_client", return_value=fake_llm):
+        chat_res = client.post(
+            "/api/chat",
+            headers=headers,
+            json={"question": "What is North America revenue?", "llm_provider": "groq"},
+        )
+    assert chat_res.status_code == 200
+    assert "4200000" in chat_res.json()["answer"]
+
+    del_res = client.delete("/api/files/quarterly.csv", headers=headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["kind"] == "session_ram"
+

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import api from '../services/api'
 import { formatApiError } from '../utils/apiError'
 
@@ -43,6 +43,77 @@ export function WorkspaceProvider({ children }) {
   const [activeThreadId, setActiveThreadId] = useState('')
   const [artifacts, setArtifacts] = useState([])
   const [documents, setDocuments] = useState([])
+
+  function mapHydratedThreads(rawThreads = []) {
+    return (rawThreads || []).map((thr) => ({
+      id: thr.id,
+      title: thr.title || 'Saved Chat',
+      subtitle: thr.is_db_connected ? 'Synced · App DB' : 'History · Reconnect DB to reply',
+      messages: (thr.messages || []).map((m) =>
+        m.role === 'u'
+          ? { role: 'u', text: m.text }
+          : {
+              role: 'a',
+              route: m.route || 'HYBRID',
+              cite:
+                Array.isArray(m.citations) && m.citations.length
+                  ? m.citations.map((c) => `${c.filename} · p.${c.page_number}`).join(', ')
+                  : 'Saved History',
+              text: m.text,
+              stats: [`${m.tokens_used ?? 0} tokens`, m.route || 'HYBRID'],
+            }
+      ),
+    }))
+  }
+
+  function mapHydratedArtifacts(rawArtifacts = []) {
+    return (rawArtifacts || []).map((a) => ({
+      id: a.id,
+      tag: 'SAVED EXPORT',
+      name: a.filename,
+      note: `Folder: ${a.folder_name || 'exports'}`,
+      threadId: a.thread_id || '',
+    }))
+  }
+
+  const refreshSavedWorkspace = useCallback(async () => {
+    const token = sessionStorage.getItem('access_token')
+    if (!token) return
+    try {
+      const res = await api.get('/api/chats')
+      const data = res.data || {}
+      if (Array.isArray(data.threads)) {
+        setThreads(mapHydratedThreads(data.threads))
+      }
+      if (Array.isArray(data.artifacts)) {
+        setArtifacts(mapHydratedArtifacts(data.artifacts))
+      }
+    } catch {
+      // Ignore unauthenticated or transient load errors on initial boot
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const token = sessionStorage.getItem('access_token')
+    if (!token) return undefined
+    api
+      .get('/api/chats')
+      .then((res) => {
+        if (!active) return
+        const data = res.data || {}
+        if (Array.isArray(data.threads)) {
+          setThreads(mapHydratedThreads(data.threads))
+        }
+        if (Array.isArray(data.artifacts)) {
+          setArtifacts(mapHydratedArtifacts(data.artifacts))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   const hasSupabase = Boolean(dbUri.trim())
   const hasLiveDb = Boolean(liveDbUri.trim())
@@ -89,6 +160,7 @@ export function WorkspaceProvider({ children }) {
     if (Array.isArray(backendDocs) || Array.isArray(backendTables)) {
       setDocuments(mapBackendFiles(backendDocs || [], backendTables || []))
     }
+    refreshSavedWorkspace()
   }
 
   async function disconnectDb() {
@@ -164,6 +236,14 @@ export function WorkspaceProvider({ children }) {
         { headers }
       )
       if (res.data?.answer) {
+        const backendTid = res.data.thread_id
+        if (backendTid && backendTid !== targetId) {
+          setThreads((prev) =>
+            prev.map((t) => (t.id === targetId ? { ...t, id: backendTid } : t))
+          )
+          setActiveThreadId(backendTid)
+          targetId = backendTid
+        }
         const hasSqlRows = Boolean(res.data.rows?.length)
         const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
         reply = {
@@ -209,16 +289,16 @@ export function WorkspaceProvider({ children }) {
   }
 
   async function uploadFile(file, scope = 'confidential') {
-    if (!hasSupabase) {
-      setSupabaseGateOpen(true)
+    if (!file) return false
+    if (!connected || (!dbUri && !sessionToken)) {
+      setWorkspaceError('Connect your workspace in Setup before attaching files.')
       return false
     }
-    if (!file) return false
     setWorkspaceError('')
 
     let uploadedEntry = {
       name: file.name,
-      scope: scope === 'confidential' ? 'Confidential BYOS' : 'General RLS',
+      scope: dbUri ? (scope === 'confidential' ? 'Confidential BYOS' : 'General RLS') : 'Session RAM',
       parser: file.name.endsWith('.pdf') ? 'RapidOCR 200 DPI' : 'In-RAM Staging',
       status: 'Indexed',
     }
@@ -244,10 +324,16 @@ export function WorkspaceProvider({ children }) {
           }
         } else {
           const ocrNote = data.ocr_pages > 0 ? 'RapidOCR' : String(data.file_type || 'RAG').toUpperCase()
+          const rowPart = data.row_count != null ? `${data.row_count} rows · ` : ''
           uploadedEntry = {
             name: data.filename || file.name,
-            scope: data.category === 'confidential' ? 'Confidential BYOS' : data.category || 'General RLS',
-            parser: `${ocrNote} · ${data.chunk_count ?? 0} chunks`,
+            scope:
+              data.storage === 'session_ram'
+                ? 'Session RAM'
+                : data.category === 'confidential'
+                  ? 'Confidential BYOS'
+                  : data.category || 'General RLS',
+            parser: `${ocrNote} · ${rowPart}${data.chunk_count ?? 0} chunks`,
             status: 'Indexed',
           }
         }
@@ -257,7 +343,9 @@ export function WorkspaceProvider({ children }) {
           setUploadingFile(false)
           return false
         }
-        // Offline UI preview fallback when local FastAPI server is not running
+        setWorkspaceError(`Could not reach backend to upload ${file.name}.`)
+        setUploadingFile(false)
+        return false
       } finally {
         setUploadingFile(false)
       }
@@ -267,7 +355,39 @@ export function WorkspaceProvider({ children }) {
     return true
   }
 
-  function saveArtifact(name) {
+  async function saveArtifact(name, contentText = '') {
+    const token = sessionStorage.getItem('access_token')
+    const latestReply =
+      contentText ||
+      [...messages].reverse().find((m) => m.role === 'a')?.text ||
+      'Exported QueryBridge report'
+    if (token) {
+      try {
+        const res = await api.post('/api/artifacts', {
+          filename: name,
+          content_text: latestReply,
+          folder_name: 'exports',
+          mime_type: 'text/plain',
+          thread_id: activeThreadId || null,
+        })
+        const saved = res.data
+        if (saved?.id) {
+          setArtifacts((prev) => [
+            {
+              id: saved.id,
+              tag: 'SAVED EXPORT',
+              name: saved.filename || name,
+              note: `Folder: ${saved.folder_name || 'exports'}`,
+              threadId: saved.thread_id || activeThreadId || '',
+            },
+            ...prev,
+          ])
+          return
+        }
+      } catch {
+        // Fall through to client state entry if backend unavailable
+      }
+    }
     setArtifacts((prev) => [
       {
         id: Date.now(),
@@ -280,7 +400,15 @@ export function WorkspaceProvider({ children }) {
     ])
   }
 
-  function deleteThread(id) {
+  async function deleteThread(id) {
+    const token = sessionStorage.getItem('access_token')
+    if (token && id) {
+      try {
+        await api.delete(`/api/chats/${encodeURIComponent(id)}`)
+      } catch {
+        // Remove locally even if thread had not persisted remotely yet
+      }
+    }
     setThreads((prev) => prev.filter((t) => t.id !== id))
     if (activeThreadId === id) {
       setActiveThreadId('')
@@ -306,7 +434,15 @@ export function WorkspaceProvider({ children }) {
     setDocuments((prev) => prev.filter((doc) => doc.name !== name))
   }
 
-  function removeArtifact(id) {
+  async function removeArtifact(id) {
+    const token = sessionStorage.getItem('access_token')
+    if (token && typeof id === 'number') {
+      try {
+        await api.delete(`/api/artifacts/${encodeURIComponent(id)}`)
+      } catch {
+        // Ignore transient delete error
+      }
+    }
     setArtifacts((prev) => prev.filter((art) => art.id !== id))
   }
 
