@@ -142,7 +142,7 @@ function SetupPage() {
       <header className="setup-navbar">
         <div className="setup-navbar-inner">
           <Link to="/" className="setup-logo">
-            <img src="/assets/logo.svg" alt="QueryBridge AI" className="setup-logo-img" />
+            <img src="/assets/logo.png" alt="QueryBridge AI" className="setup-logo-img" />
             <span>QueryBridge AI</span>
           </Link>
 

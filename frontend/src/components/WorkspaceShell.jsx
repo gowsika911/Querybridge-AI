@@ -119,7 +119,7 @@ export default function WorkspaceShell({ children }) {
       >
         <div className="ws-sb-top">
           <button type="button" className="ws-sb-brand" onClick={() => navigate('/')}>
-            <img src="/assets/logo.svg" alt="QueryBridge AI" />
+            <img src="/assets/logo.png" alt="QueryBridge AI" />
             {!collapsed && <span>QueryBridge</span>}
           </button>
           <button

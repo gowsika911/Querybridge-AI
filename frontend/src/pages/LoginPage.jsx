@@ -65,7 +65,7 @@ function LoginPage() {
         <div className="login-navbar-inner">
           <div className="login-nav-left">
             <Link to="/" className="login-logo">
-              <img src="/assets/logo.svg" alt="QueryBridge AI" className="login-logo-img" />
+              <img src="/assets/logo.png" alt="QueryBridge AI" className="login-logo-img" />
               <span>QueryBridge AI</span>
             </Link>
           </div>
