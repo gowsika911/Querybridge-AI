@@ -14,10 +14,17 @@ from backend.llm.base import BaseLLMClient
 class GeminiClient(BaseLLMClient):
     """BYOK Gemini adapter initialized per session."""
 
+    _FALLBACK_MODELS = (
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+    )
+
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash"
+        model: str = "gemini-3.5-flash-lite"
     ) -> None:
         if not (api_key or "").strip():
             raise ValueError("Gemini API key is required.")
@@ -30,15 +37,30 @@ class GeminiClient(BaseLLMClient):
         system_prompt: str,
         user_prompt: str
     ) -> dict[str, Any]:
+        candidates = [self._model] + [m for m in self._FALLBACK_MODELS if m != self._model]
+        resp = None
+        last_exc: Exception | None = None
+        for model_name in candidates:
+            try:
+                resp = self._client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.1,
+                    ),
+                )
+                self._model = model_name
+                break
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                if "404" in msg or "NOT_FOUND" in msg or "no longer available" in msg.lower():
+                    continue
+                raise
 
-        resp = self._client.models.generate_content(
-            model=self._model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.1,
-            ),
-        )
+        if resp is None:
+            raise last_exc or RuntimeError("No supported Gemini model succeeded.")
 
         usage = getattr(resp, "usage_metadata", None)
         tokens = int(

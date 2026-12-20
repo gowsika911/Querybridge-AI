@@ -20,10 +20,9 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import './ChatPage.css'
 
 const STARTERS = [
-  { label: 'Employee count', q: 'How many employees do we have across departments?' },
-  { label: 'Q4 Margin vs PDF', q: 'Compare Q4 regional margin in Postgres with Q4_Board_Deck.pdf' },
-  { label: 'Low-stock SKUs', q: 'List warehouse SKUs that dropped below 14 days safety stock' },
-  { label: 'Vendor renewals', q: 'Extract vendor renewal dates from Vendor_MSA.pdf' },
+  { label: 'Summarize tables', q: 'Show a summary of my connected database tables' },
+  { label: 'Search uploaded docs', q: 'Summarize key points from my uploaded documents' },
+  { label: 'Top records', q: 'List top 10 rows from the main table' },
 ]
 
 export default function ChatPage() {
@@ -32,7 +31,6 @@ export default function ChatPage() {
   const {
     connected,
     hasSupabase,
-    lockedThread,
     messages,
     userEmail,
     workspaceError,
@@ -60,9 +58,9 @@ export default function ChatPage() {
     }
   }
 
-  const rawName = (userEmail || 'Gowsika').split('@')[0]
+  const rawName = (userEmail || 'there').split('@')[0]
   const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1)
-  const isLocked = !connected && lockedThread
+  const isLocked = !connected
 
   async function submitPrompt() {
     if (!input.trim() || isLocked) return

@@ -45,16 +45,7 @@ function LoginPage() {
       if (user) sessionStorage.setItem('user', JSON.stringify(user))
       navigate('/setup')
     } catch (error) {
-      // Allow previewing the UI smoothly if local FastAPI server is offline
-      if (!error.response) {
-        sessionStorage.setItem(
-          'user',
-          JSON.stringify({ email: email || 'gowsika@company.com', company_id: 'default' })
-        )
-        navigate('/setup')
-        return
-      }
-      setErrorMsg(formatApiError(error, 'Request failed'))
+      setErrorMsg(formatApiError(error, 'Authentication failed. Please check your connection and credentials.'))
     } finally {
       setLoading(false)
     }

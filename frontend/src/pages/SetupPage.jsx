@@ -37,12 +37,12 @@ function SetupPage() {
   async function handleConnect(e) {
     e.preventDefault()
     if (!dbUri.trim() && !liveDbUri.trim()) {
-      setError('Connect at least one database (Empty Supabase or Existing Data DB), or try Demo Workspace.')
+      setError('Connect at least one database (Empty Supabase or Existing Data DB).')
       return
     }
     if (!dbUri.trim() && liveDbUri.trim()) {
       setError(
-        'M1 backend requires your Empty Supabase Pooler URI first (Existing Data DB URI is optional). Add Empty Supabase URI above or use Demo Workspace.'
+        'Empty Supabase Pooler URI is required first (Existing Data DB URI is optional).'
       )
       return
     }
@@ -67,37 +67,13 @@ function SetupPage() {
         nextSessionToken: response.data?.session_token || '',
         backendDocs: response.data?.documents || [],
         backendTables: response.data?.tables || [],
-        demoMode: false,
       })
       navigate('/chat')
     } catch (err) {
-      // Allow previewing the workspace smoothly if local FastAPI server isn't running
-      if (!err.response) {
-        connectSession({
-          nextDbUri: dbUri.trim(),
-          nextLiveDbUri: liveDbUri.trim(),
-          nextProvider: provider,
-          nextApiKey: apiKey,
-          demoMode: false,
-        })
-        navigate('/chat')
-        return
-      }
       setError(formatApiError(err, 'Connection failed.'))
     } finally {
       setLoading(false)
     }
-  }
-
-  function handleDemoWorkspace() {
-    connectSession({
-      nextDbUri: '',
-      nextLiveDbUri: '',
-      nextProvider: provider,
-      nextApiKey: '',
-      demoMode: true,
-    })
-    navigate('/chat')
   }
 
   return (
@@ -248,10 +224,6 @@ function SetupPage() {
 
                 <button type="submit" className="setup-submit" disabled={loading}>
                   {loading ? 'Connecting securely...' : 'Connect & Open Workspace'}
-                </button>
-
-                <button type="button" className="setup-demo-btn" onClick={handleDemoWorkspace}>
-                  Continue with Demo Workspace
                 </button>
               </form>
 

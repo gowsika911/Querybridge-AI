@@ -32,6 +32,21 @@ FORBIDDEN_FUNCTIONS = {
 }
 
 
+_STRICT_SECRET_COLS = {
+    "password",
+    "password_hash",
+    "aadhaar",
+    "aadhar",
+    "pan",
+    "ssn",
+    "api_key",
+    "token",
+    "secret",
+    "credit_card",
+    "cvv",
+}
+
+
 def validate_sql(sql: str) -> str:
     """Allow exactly one safe, read-only SELECT statement (supports :pii_N params)."""
     if not isinstance(sql, str) or not sql.strip():
@@ -61,9 +76,15 @@ def validate_sql(sql: str) -> str:
         if isinstance(node, exp.Into):
             raise ValueError("SELECT INTO is not allowed.")
         if isinstance(node, exp.Table):
-            table_name = node.name.lower()
+            schema_name = (node.db or "").lower()
+            table_name = (node.name or "").lower()
+            if schema_name in {"pg_catalog", "information_schema"}:
+                raise ValueError("Access to protected schemas is not allowed.")
             if table_name.startswith("qb_"):
                 raise ValueError("Access to system tables is not allowed.")
+        if isinstance(node, exp.Column):
+            if (node.name or "").lower() in _STRICT_SECRET_COLS:
+                raise ValueError("Access to sensitive credential/PII columns is not allowed.")
         if isinstance(node, exp.Func):
             function_name = (
                 node.name.upper() if isinstance(node, exp.Anonymous) else node.sql_name().upper()
