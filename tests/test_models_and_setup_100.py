@@ -295,18 +295,35 @@ def test_openai_model_filtering(openai_model_id: str, expected: bool):
 
 
 @pytest.mark.parametrize(
-    "empty_uri_payload",
+    "empty_payload",
     [
-        {"db_uri": "", "live_db_uri": ""},
-        {"db_uri": None, "live_db_uri": None},
-        {"db_uri": "   ", "live_db_uri": "   "},
+        {"db_uri": "", "live_db_uri": "", "api_key": ""},
+        {"db_uri": None, "live_db_uri": None, "api_key": None},
+        {"db_uri": "   ", "live_db_uri": "   ", "api_key": "   "},
         {},
-        {"llm_provider": "gemini", "api_key": "AQ.123"},
-        {"db_uri": "", "llm_provider": "groq", "api_key": "gsk_123"},
-        {"live_db_uri": "", "llm_provider": "openai", "api_key": "sk-123"},
         {"db_uri": "   "},
     ],
 )
-def test_connect_supabase_rejects_missing_uri(empty_uri_payload: dict):
-    res = client.post("/api/connect-supabase", json=empty_uri_payload)
+def test_connect_supabase_rejects_missing_uri_and_key(empty_payload: dict):
+    res = client.post("/api/connect-supabase", json=empty_payload)
     assert res.status_code in (400, 422)
+
+
+@pytest.mark.parametrize(
+    "key_only_payload",
+    [
+        {"llm_provider": "gemini", "llm_model": "gemini-3.5-flash-lite", "api_key": "AQ.123"},
+        {"db_uri": "", "llm_provider": "groq", "llm_model": "llama-3.3-70b-versatile", "api_key": "gsk_123"},
+        {"live_db_uri": "", "llm_provider": "openai", "llm_model": "gpt-4o-mini", "api_key": "sk-123"},
+    ],
+)
+def test_connect_supabase_allows_api_key_without_db_uri(key_only_payload: dict):
+    clear_vault_for_tests()
+    res = client.post("/api/connect-supabase", json=key_only_payload)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "connected"
+    assert body["tables"] == []
+    sess = get_session(body["session_token"])
+    assert sess["db_uri"] == ""
+    assert sess["api_key"] == key_only_payload["api_key"]

@@ -76,7 +76,14 @@ export function WorkspaceProvider({ children }) {
     setLlmModel(nextLlmModel)
     setApiKey(nextApiKey)
     setWorkspaceError('')
-    setConnected(Boolean(nextDbUri.trim() || nextLiveDbUri.trim()))
+    setConnected(
+      Boolean(
+        nextDbUri.trim() ||
+          nextLiveDbUri.trim() ||
+          nextSessionToken.trim() ||
+          nextApiKey.trim()
+      )
+    )
     setLockedThread(false)
     setSupabaseGateOpen(false)
     if (Array.isArray(backendDocs) || Array.isArray(backendTables)) {
@@ -116,7 +123,7 @@ export function WorkspaceProvider({ children }) {
   }
 
   async function sendQuestion(question) {
-    if (!question.trim() || !connected || (!dbUri && !sessionToken)) {
+    if (!question.trim() || !connected || (!dbUri && !sessionToken && !apiKey)) {
       setLockedThread(true)
       setSupabaseGateOpen(true)
       return
@@ -164,7 +171,7 @@ export function WorkspaceProvider({ children }) {
           route: res.data.route || 'HYBRID',
           cite:
             res.data.citations?.map((c) => `${c.filename} · p.${c.page_number}`).join(', ') ||
-            'Zone 2 + 3 Live',
+            (hasSupabase || hasLiveDb ? 'Zone 2 + 3 Live' : 'BYOK AI Session'),
           text: res.data.answer,
           stats: [`${res.data.tokens_used ?? 0} tokens`, res.data.route || 'HYBRID'],
           columns: hasSqlRows

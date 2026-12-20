@@ -151,24 +151,33 @@ def answer_question(
         }
 
     # 8. Prepare context and question for the final LLM.
-    raw_context = (
-        f"SQL Rows ({len(rows)}): {rows[:25]}\n\n"
-        f"Document Chunks: {chunks}"
-    )
+    if not target_sql_uri and not target_doc_uri:
+        route = "LLM"
+        llm_input = question
+        masked_input, pii_map = _mask_pii_if_available(llm_input)
+        system_prompt = (
+            "You are QueryBridge AI. No database or documents are connected in this session yet; "
+            "answer the user's question clearly, helpfully, and concisely."
+        )
+    else:
+        raw_context = (
+            f"SQL Rows ({len(rows)}): {rows[:25]}\n\n"
+            f"Document Chunks: {chunks}"
+        )
 
-    llm_input = (
-        f"Context:\n{raw_context}\n\n"
-        f"Question: {question}"
-    )
+        llm_input = (
+            f"Context:\n{raw_context}\n\n"
+            f"Question: {question}"
+        )
 
-    # Mask the complete input in one pass to avoid token collisions.
-    masked_input, pii_map = _mask_pii_if_available(llm_input)
+        # Mask the complete input in one pass to avoid token collisions.
+        masked_input, pii_map = _mask_pii_if_available(llm_input)
 
-    system_prompt = (
-        "Answer ONLY from the provided SQL Rows and Document Chunks. "
-        "Cite exact table names or [filename p.X]. "
-        "If data is missing, state 'Not found in connected data'."
-    )
+        system_prompt = (
+            "Answer ONLY from the provided SQL Rows and Document Chunks. "
+            "Cite exact table names or [filename p.X]. "
+            "If data is missing, state 'Not found in connected data'."
+        )
 
     # 9. Generate the final answer using masked input.
     llm_out = llm.generate(

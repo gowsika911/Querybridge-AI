@@ -261,22 +261,29 @@ def connect_supabase(
     """Connect User Postgres / Supabase + optional Company Live RO DB and mint RAM session_token."""
     t0 = time.monotonic()
     primary_uri = (payload.db_uri or payload.live_db_uri or "").strip()
-    if not primary_uri:
-        raise HTTPException(status_code=400, detail="Database URI is required.")
+    clean_key = (payload.api_key or "").strip()
+    if not primary_uri and not clean_key:
+        raise HTTPException(status_code=400, detail="Database URI or API Key is required.")
 
-    try:
-        conn_info = test_connection(primary_uri)
-        init_info = init_user_supabase(primary_uri)
-        tables = discover_schema(primary_uri, include_samples=False, use_cache=False)
-        documents = list_documents(primary_uri)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        safe_uri = redact_db_uri(primary_uri)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Could not connect or initialize Database ({safe_uri}): {exc}",
-        ) from exc
+    if primary_uri:
+        try:
+            conn_info = test_connection(primary_uri)
+            init_info = init_user_supabase(primary_uri)
+            tables = discover_schema(primary_uri, include_samples=False, use_cache=False)
+            documents = list_documents(primary_uri)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            safe_uri = redact_db_uri(primary_uri)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not connect or initialize Database ({safe_uri}): {exc}",
+            ) from exc
+    else:
+        conn_info = {}
+        init_info = {"pgvector_initialized": False, "read_only": True}
+        tables = []
+        documents = []
 
     live_tables: list[dict] = []
     live_connected = False
@@ -562,7 +569,7 @@ def chat(
     thread_id = (payload.thread_id or "").strip()
 
     # Enforce DB Reconnect Gate when user opens/continues a saved thread without a connected session
-    if user and thread_id and not x_session_token and not payload.db_uri:
+    if user and thread_id and not x_session_token and not payload.db_uri and not payload.api_key:
         existing_thread = get_chat_session(settings.app_db_url, cid, thread_id)
         if existing_thread is not None or not x_session_token:
             log_audit_event(settings.app_db_url, cid, uid, "DISCONNECT_GATE", "blocked")
@@ -580,7 +587,8 @@ def chat(
         payload.db_uri,
         payload.live_db_uri,
     )
-    if not effective_db and not effective_live:
+    active_key = (vault_key if x_session_token else payload.api_key) or ""
+    if not effective_db and not effective_live and not active_key.strip():
         raise HTTPException(
             status_code=409,
             detail={

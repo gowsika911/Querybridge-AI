@@ -98,10 +98,6 @@ function SetupPage() {
     const cleanUri = liveDbUri.trim()
     const cleanKey = apiKey.trim()
 
-    if (!cleanUri) {
-      setError('Existing Data DB URI (Read-Only SQL) is required.')
-      return
-    }
     if (!cleanKey) {
       setError('API Key is required.')
       return
@@ -113,7 +109,7 @@ function SetupPage() {
 
     try {
       const response = await api.post('/api/connect-supabase', {
-        db_uri: cleanUri,
+        db_uri: cleanUri || null,
         live_db_uri: null,
         llm_provider: provider,
         llm_model: selectedModel || null,
@@ -173,8 +169,9 @@ function SetupPage() {
           </h1>
 
           <p className="setup-lead">
-            Connect your Existing Data DB (Read-Only SQL), pick your AI Provider, and supply your
-            API Key to query tables in chat. Credentials stay in session memory only.
+            Pick your AI Provider and enter your API Key to open the workspace, or connect your
+            Existing Data DB (Read-Only SQL) to query tables in chat. Credentials stay in session
+            memory only.
           </p>
 
           <div className="setup-flow-pills" aria-label="Database roles">
@@ -197,7 +194,7 @@ function SetupPage() {
             <div className="setup-card">
               <h2>Connect databases</h2>
               <p className="setup-description">
-                Provide your Read-Only database URI and API key below to unlock your workspace.
+                Enter your AI API key below to open your workspace, with or without a database URI.
               </p>
 
               {needsSupabase && (
@@ -216,7 +213,6 @@ function SetupPage() {
                       type={showDbUri ? 'text' : 'password'}
                       placeholder="Paste your Read-Only Postgres URI"
                       autoFocus={needsSupabase}
-                      required
                       value={liveDbUri}
                       onChange={(e) => setLiveDbUri(e.target.value)}
                     />
