@@ -58,6 +58,7 @@ export default function WorkspaceShell({ children }) {
   const drawerFileRef = useRef(null)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
 
   function handleDrawerUploadTrigger() {
     if (!hasSupabase) {
@@ -88,6 +89,7 @@ export default function WorkspaceShell({ children }) {
   }
 
   function handleSignOut() {
+    setConfirmSignOut(false)
     signOut()
     navigate('/login?mode=login')
   }
@@ -227,7 +229,7 @@ export default function WorkspaceShell({ children }) {
           <button
             type="button"
             className="ws-sb-signout-icon"
-            onClick={handleSignOut}
+            onClick={() => setConfirmSignOut(true)}
             title="Sign Out"
             aria-label="Sign Out"
           >
@@ -314,7 +316,7 @@ export default function WorkspaceShell({ children }) {
                 <span>
                   {connected && !hasSupabase
                     ? 'You connected a Data DB only. Connect an empty Supabase to upload files.'
-                    : 'Stored strictly in your private Supabase vector store.'}
+                    : 'Stored strictly in your private Supabase workspace.'}
                 </span>
               </div>
               <button
@@ -419,6 +421,43 @@ export default function WorkspaceShell({ children }) {
               </div>
             </div>
           </aside>
+        </div>
+      )}
+
+      {confirmSignOut && (
+        <div
+          className="ws-gate-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ws-signout-title"
+          onClick={() => setConfirmSignOut(false)}
+        >
+          <div className="ws-gate-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ws-gate-modal-top">
+              <span className="ws-gate-badge">CONFIRM SIGN OUT</span>
+              <h3 id="ws-signout-title">Sign out of QueryBridge AI?</h3>
+              <p>
+                Your active session connection will be locked. Saved API key preference stays
+                only if you opted in on the setup screen.
+              </p>
+            </div>
+            <div className="ws-gate-actions">
+              <button
+                type="button"
+                className="ws-gate-close"
+                onClick={() => setConfirmSignOut(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="ws-gate-primary"
+                onClick={handleSignOut}
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -28,7 +28,20 @@ function SetupPage() {
   const [dbUri, setDbUri] = useState(savedDbUri)
   const [liveDbUri, setLiveDbUri] = useState(savedLiveUri)
   const [provider, setProvider] = useState(savedProv || 'gemini')
-  const [apiKey, setApiKey] = useState('')
+  const [apiKey, setApiKey] = useState(() => {
+    try {
+      return localStorage.getItem('qb_saved_api_key') || ''
+    } catch {
+      return ''
+    }
+  })
+  const [rememberApiKey, setRememberApiKey] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem('qb_saved_api_key'))
+    } catch {
+      return false
+    }
+  })
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -49,6 +62,17 @@ function SetupPage() {
     setLoading(true)
     setError('')
     setConnection(null)
+
+    try {
+      if (rememberApiKey && apiKey.trim()) {
+        localStorage.setItem('qb_saved_api_key', apiKey.trim())
+      } else {
+        localStorage.removeItem('qb_saved_api_key')
+      }
+      localStorage.setItem('qb_llm_provider', provider)
+    } catch {
+      // ignore storage errors
+    }
 
     try {
       const response = await api.post('/api/connect-supabase', {
@@ -237,12 +261,31 @@ function SetupPage() {
                     <input
                       id="setup-api-key"
                       type="password"
-                      placeholder="Memory-only key"
+                      placeholder="Leave blank if set in server .env"
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                     />
                   </div>
                 </div>
+
+                <label className="setup-remember-row">
+                  <input
+                    type="checkbox"
+                    checked={rememberApiKey}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                      setRememberApiKey(next)
+                      if (!next) {
+                        try {
+                          localStorage.removeItem('qb_saved_api_key')
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }
+                    }}
+                  />
+                  <span>Remember API key on this browser (avoid re-entering after sign out)</span>
+                </label>
 
                 {error && <div className="setup-error">{error}</div>}
 

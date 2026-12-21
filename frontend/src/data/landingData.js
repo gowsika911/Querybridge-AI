@@ -20,7 +20,7 @@ export const USE_CASES = [
   {
     id: 'research',
     title: 'Sales & Research',
-    tag: 'Vector + Citations',
+    tag: 'Docs + Citations',
     desc: 'Synthesize customer interview notes and study reports directly in natural language.',
   },
 ]

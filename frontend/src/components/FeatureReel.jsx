@@ -147,7 +147,7 @@ export default function FeatureReel() {
               <div className="fr-ocr-meta">
                 <span className="fr-ocr-chip">
                   <ScanText size={13} />
-                  24 Vector Chunks Extracted
+                  24 Key Sections Extracted
                 </span>
                 <span className="fr-ocr-chip emerald">
                   <CheckCircle2 size={13} />

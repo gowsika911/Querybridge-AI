@@ -146,7 +146,7 @@ export default function ChatPage() {
             </span>
             <div>
               <strong>Connect or Switch Database</strong>
-              <span>Read-only Postgres &amp; Supabase vector store</span>
+              <span>Read-only Postgres &amp; uploaded documents</span>
             </div>
           </button>
           <button
@@ -302,7 +302,15 @@ export default function ChatPage() {
                         <span>QueryBridge</span>
                       </div>
                       <div className="chat-msg-meta">
-                        <span className="chat-route-tag">{m.route || 'HYBRID'}</span>
+                        <span className="chat-route-tag">
+                          {m.route === 'VECTOR' || m.route === 'DOCUMENT RAG'
+                            ? 'DOCUMENT SEARCH'
+                            : m.route === 'SQL'
+                              ? 'READ-ONLY SQL'
+                              : m.route === 'HYBRID'
+                                ? 'SQL + DOCS'
+                                : m.route || 'SQL + DOCS'}
+                        </span>
                         <span>{m.cite || 'Read-Only Verified'}</span>
                       </div>
                     </div>

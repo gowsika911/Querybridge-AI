@@ -1,5 +1,12 @@
-const CACHE_NAME = 'querybridge-v1'
-const CORE_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/assets/logo.svg']
+const CACHE_NAME = 'querybridge-v2'
+const CORE_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/assets/logo.svg',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

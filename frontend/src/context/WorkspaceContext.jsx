@@ -32,7 +32,7 @@ const INITIAL_THREADS = [
   {
     id: 'thr_q4',
     title: 'Q4 Margin vs Board PDF',
-    subtitle: 'Hybrid · Zone 2 + 3',
+    subtitle: 'Hybrid · SQL + Docs',
     messages: [
       { role: 'u', text: 'Compare Q4 regional margin in Postgres with Q4_Board_Deck.pdf.' },
       {
@@ -40,7 +40,7 @@ const INITIAL_THREADS = [
         route: 'HYBRID',
         cite: 'Q4_Board_Deck.pdf · p.4',
         text: 'North America margin climbed +4.2% QoQ ($4.20M revenue), closely matching the executive variance commentary on page 4 of Q4_Board_Deck.pdf.',
-        stats: ['$9.03M Revenue', '+4.0% Blended QoQ', 'Zone 2 + 3'],
+        stats: ['$9.03M Revenue', '+4.0% Blended QoQ', 'SQL + Docs'],
         columns: ['Region', 'Revenue', 'QoQ Margin'],
         rows: [
           ['North America', '$4.20M', '+4.2%'],
@@ -60,7 +60,7 @@ const INITIAL_THREADS = [
       {
         role: 'a',
         route: 'READ-ONLY SQL',
-        cite: 'inventory_levels · Zone 3',
+        cite: 'inventory_levels · Read-Only',
         text: 'Found 4 critical SKUs below the 14-day buffer across Chennai and Bengaluru hubs. Immediate reorder is recommended for SKU-409 (6 days remaining).',
         stats: ['4 Critical SKUs', '6d Lowest Cover', 'Read-Only Verified'],
         columns: ['SKU', 'Warehouse', 'Days Left', 'Suggested Reorder'],
@@ -105,7 +105,7 @@ function buildSmartReply(question) {
       role: 'a',
       route: 'DOCUMENT RAG',
       cite: 'Vendor_MSA.pdf · p.4 & p.9',
-      text: 'Extracted 3 upcoming vendor contract renewals from Zone 2 Supabase vectors. CloudCore Analytics renews automatically on May 18 unless 30-day notice is sent.',
+      text: 'Extracted 3 upcoming vendor contract renewals from your uploaded documents. CloudCore Analytics renews automatically on May 18 unless 30-day notice is sent.',
       stats: ['3 Upcoming Renewals', '30d Notice Window', 'RapidOCR Cited'],
       columns: ['Vendor', 'Renewal Date', 'Notice Rule', 'Source Page'],
       rows: [
@@ -119,13 +119,13 @@ function buildSmartReply(question) {
   return {
     role: 'a',
     route: 'HYBRID',
-    cite: 'Zone 2 + 3 · Verified',
+    cite: 'SQL + Docs · Verified',
     text: `Read-only summary for "${question}" cross-checked against connected workspace tables and indexed documents, with PII masked in RAM.`,
     stats: ['Read-Only Verified', 'PII Masked', 'LIMIT 50 Enforced'],
-    columns: ['Metric', 'Result', 'Source Zone'],
+    columns: ['Metric', 'Result', 'Source'],
     rows: [
-      ['Matched Records', '24 rows', 'Zone 3 · RO Postgres'],
-      ['Document Citations', '2 pages', 'Zone 2 · Supabase'],
+      ['Matched Records', '24 rows', 'Read-Only Postgres'],
+      ['Document Citations', '2 pages', 'Uploaded Docs'],
       ['Guardrail Status', 'Passed AST check', 'Zero Mutations'],
     ],
     sql: 'SELECT category, COUNT(*) AS matched_rows FROM workspace_summary GROUP BY category ORDER BY matched_rows DESC LIMIT 50;',
@@ -158,8 +158,20 @@ export function WorkspaceProvider({ children }) {
   const [liveDbUri, setLiveDbUri] = useState('')
   const [sessionToken, setSessionToken] = useState('')
   const [isDemo, setIsDemo] = useState(false)
-  const [provider, setProvider] = useState('gemini')
-  const [apiKey, setApiKey] = useState('')
+  const [provider, setProvider] = useState(() => {
+    try {
+      return localStorage.getItem('qb_llm_provider') || 'gemini'
+    } catch {
+      return 'gemini'
+    }
+  })
+  const [apiKey, setApiKey] = useState(() => {
+    try {
+      return localStorage.getItem('qb_saved_api_key') || ''
+    } catch {
+      return ''
+    }
+  })
   const [connected, setConnected] = useState(false)
   const [lockedThread, setLockedThread] = useState(false)
   const [supabaseGateOpen, setSupabaseGateOpen] = useState(false)
@@ -203,6 +215,11 @@ export function WorkspaceProvider({ children }) {
     setIsDemo(demoMode)
     setProvider(nextProvider)
     setApiKey(nextApiKey)
+    try {
+      localStorage.setItem('qb_llm_provider', nextProvider)
+    } catch {
+      // ignore storage errors
+    }
     setWorkspaceError('')
     setConnected(Boolean(nextDbUri.trim() || nextLiveDbUri.trim() || demoMode))
     setLockedThread(false)
@@ -255,7 +272,7 @@ export function WorkspaceProvider({ children }) {
       const newThr = {
         id: targetId,
         title: question.trim().slice(0, 34),
-        subtitle: 'Active · Zone 2 + 3',
+        subtitle: 'Active · Read-Only',
         messages: [userMsg],
       }
       setThreads((prev) => [newThr, ...prev])
@@ -285,18 +302,33 @@ export function WorkspaceProvider({ children }) {
         if (res.data?.answer) {
           const hasSqlRows = Boolean(res.data.rows?.length)
           const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
+          const citationsList = Array.isArray(res.data.citations) ? res.data.citations : []
+          const routeLabel =
+            res.data.route === 'VECTOR'
+              ? 'Document Search'
+              : res.data.route === 'SQL'
+                ? 'Read-Only SQL'
+                : 'SQL + Docs'
+          const statChips = [routeLabel]
+          if (hasSqlRows) statChips.push(`${res.data.rows.length} rows`)
+          if (citationsList.length) {
+            statChips.push(`${citationsList.length} source${citationsList.length > 1 ? 's' : ''}`)
+          }
+          if (Number(res.data.tokens_used) > 0) {
+            statChips.push(`${res.data.tokens_used} tokens`)
+          }
           reply = {
             role: 'a',
             route: res.data.route || 'HYBRID',
             cite:
-              res.data.citations?.map((c) => `${c.filename} · p.${c.page_number}`).join(', ') ||
-              'Zone 2 + 3 Live',
+              citationsList.map((c) => `${c.filename} · p.${c.page_number}`).join(', ') ||
+              (hasSqlRows ? 'Connected Database' : 'Connected Workspace'),
             text: res.data.answer,
-            stats: [`${res.data.tokens_used ?? 0} tokens`, res.data.route || 'HYBRID'],
+            stats: statChips,
             columns: hasSqlRows
               ? Object.keys(res.data.rows[0])
               : chunks.length
-                ? ['Source File', 'Page', 'Score', 'Excerpt']
+                ? ['Source File', 'Page', 'Excerpt']
                 : undefined,
             rows: hasSqlRows
               ? res.data.rows.map((r) => Object.values(r).map(String))
@@ -304,8 +336,7 @@ export function WorkspaceProvider({ children }) {
                 ? chunks.map((c) => [
                     String(c.filename || 'document'),
                     `p.${c.page_number ?? 1}`,
-                    typeof c.rrf_score === 'number' ? c.rrf_score.toFixed(4) : 'match',
-                    String(c.content || '').slice(0, 140),
+                    String(c.content || '').slice(0, 180),
                   ])
                 : undefined,
             sql: res.data.sql_used || undefined,
@@ -442,7 +473,13 @@ export function WorkspaceProvider({ children }) {
     setLiveDbUri('')
     setSessionToken('')
     setIsDemo(false)
-    setApiKey('')
+    let savedKey = ''
+    try {
+      savedKey = localStorage.getItem('qb_saved_api_key') || ''
+    } catch {
+      savedKey = ''
+    }
+    setApiKey(savedKey)
     setConnected(false)
     setLockedThread(false)
     setSupabaseGateOpen(false)
