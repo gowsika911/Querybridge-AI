@@ -18,8 +18,8 @@ _RRF_QUERY = text(
     WITH filtered_docs AS (
         SELECT id, filename, category, doc_year
         FROM qb_documents
-        WHERE (:category IS NULL OR category = :category)
-          AND (:doc_year IS NULL OR doc_year = :doc_year)
+        WHERE (CAST(:category AS TEXT) IS NULL OR category = CAST(:category AS TEXT))
+          AND (CAST(:doc_year AS INT) IS NULL OR doc_year = CAST(:doc_year AS INT))
     ),
     vec_hits AS (
         SELECT c.id,

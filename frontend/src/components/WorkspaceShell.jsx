@@ -34,6 +34,7 @@ export default function WorkspaceShell({ children }) {
     hasSupabase,
     hasLiveDb,
     provider,
+    llmModel,
     threads,
     activeThreadId,
     userEmail,
@@ -42,8 +43,6 @@ export default function WorkspaceShell({ children }) {
     uploadingFile,
     workspaceError,
     clearWorkspaceError,
-    supabaseGateOpen,
-    setSupabaseGateOpen,
     filesDrawerOpen,
     setFilesDrawerOpen,
     startNewChat,
@@ -61,11 +60,6 @@ export default function WorkspaceShell({ children }) {
   const [confirmSignOut, setConfirmSignOut] = useState(false)
 
   function handleDrawerUploadTrigger() {
-    if (!hasSupabase) {
-      setFilesDrawerOpen(false)
-      setSupabaseGateOpen(true)
-      return
-    }
     drawerFileRef.current?.click()
   }
 
@@ -95,20 +89,21 @@ export default function WorkspaceShell({ children }) {
   }
 
   const avatarLetter = (userEmail || 'G').charAt(0).toUpperCase()
-  const providerLabel =
-    provider === 'openai'
-      ? 'Groq / OpenAI'
-      : provider === 'ollama'
-        ? 'Ollama Local'
-        : 'Gemini 2.5'
+  const baseProviderLabel =
+    provider === 'groq' || provider === 'llama'
+      ? 'Groq'
+      : provider === 'openai'
+        ? 'OpenAI'
+        : provider === 'ollama'
+          ? 'Ollama Local'
+          : 'Google Gemini'
+  const providerLabel = llmModel ? `${baseProviderLabel} · ${llmModel}` : baseProviderLabel
 
   const statusLabel = !connected
-    ? 'Connect Database'
-    : hasSupabase && hasLiveDb
-      ? 'Supabase + Data DB Connected'
-      : hasSupabase
-        ? 'Supabase Storage Connected'
-        : 'Data DB Connected (No Upload Storage)'
+    ? 'Setup Required'
+    : hasSupabase || hasLiveDb
+      ? 'Data DB Connected'
+      : 'AI Session Active'
 
   return (
     <div className="ws-app">
@@ -126,7 +121,7 @@ export default function WorkspaceShell({ children }) {
       >
         <div className="ws-sb-top">
           <button type="button" className="ws-sb-brand" onClick={() => navigate('/')}>
-            <img src="/assets/logo.svg" alt="QueryBridge AI" />
+            <img src="/assets/logo.png" alt="QueryBridge AI" />
             {!collapsed && <span>QueryBridge</span>}
           </button>
           <button
@@ -257,15 +252,6 @@ export default function WorkspaceShell({ children }) {
               <span className="ws-status-dot" />
               <span>{statusLabel}</span>
             </button>
-            {connected && !hasSupabase && (
-              <button
-                type="button"
-                className="ws-supabase-nudge"
-                onClick={() => navigate('/setup?focus=supabase')}
-              >
-                + Connect Empty Supabase for Uploads
-              </button>
-            )}
           </div>
 
           <div className="ws-bar-right">
@@ -310,13 +296,11 @@ export default function WorkspaceShell({ children }) {
 
             <div className="ws-drawer-upload">
               <div>
-                <strong>
-                  {hasSupabase ? 'Upload PDF, Word, Excel or CSV' : 'Upload Storage Required'}
-                </strong>
+                <strong>Upload PDF, Word, Excel, CSV or Image</strong>
                 <span>
-                  {connected && !hasSupabase
-                    ? 'You connected a Data DB only. Connect an empty Supabase to upload files.'
-                    : 'Stored strictly in your private Supabase workspace.'}
+                  {hasSupabase
+                    ? 'Stored in your connected database for SQL & document queries.'
+                    : 'Parsed strictly in session RAM — wiped when you sign out.'}
                 </span>
               </div>
               <button
@@ -326,9 +310,7 @@ export default function WorkspaceShell({ children }) {
                 onClick={handleDrawerUploadTrigger}
               >
                 <Upload size={13} />
-                <span>
-                  {uploadingFile ? 'Uploading...' : hasSupabase ? 'Upload' : 'Connect Supabase'}
-                </span>
+                <span>{uploadingFile ? 'Uploading...' : 'Upload'}</span>
               </button>
             </div>
 
@@ -455,52 +437,6 @@ export default function WorkspaceShell({ children }) {
                 onClick={handleSignOut}
               >
                 Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {supabaseGateOpen && (
-        <div
-          className="ws-gate-modal-bg"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create and connect your Supabase"
-        >
-          <div className="ws-gate-modal">
-            <div className="ws-gate-modal-top">
-              <span className="ws-gate-badge">SUPABASE STORAGE REQUIRED FOR UPLOADS</span>
-              <h3>Create &amp; connect your empty Supabase</h3>
-              <p>
-                Uploaded PDFs, Word docs, and Excel/CSV files are stored strictly inside your own
-                Supabase database — never on QueryBridge servers.
-              </p>
-            </div>
-
-            <ol className="ws-gate-steps">
-              <li>Create a free empty project at supabase.com</li>
-              <li>Copy its PostgreSQL Session Pooler URI (Port 5432)</li>
-              <li>Paste it in Workspace Setup alongside your existing Data DB</li>
-            </ol>
-
-            <div className="ws-gate-actions">
-              <button
-                type="button"
-                className="ws-gate-primary"
-                onClick={() => {
-                  setSupabaseGateOpen(false)
-                  navigate('/setup?focus=supabase')
-                }}
-              >
-                Create &amp; Connect Supabase →
-              </button>
-              <button
-                type="button"
-                className="ws-gate-close"
-                onClick={() => setSupabaseGateOpen(false)}
-              >
-                Cancel
               </button>
             </div>
           </div>

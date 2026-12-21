@@ -54,6 +54,8 @@ def answer_question(
     api_key: str | None = None,
     category: str | None = None,
     doc_year: int | None = None,
+    llm_model: str | None = None,
+    session_chunks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Orchestrate SQL, VECTOR and HYBRID question answering."""
 
@@ -79,7 +81,7 @@ def answer_question(
     )
 
     # 3. Initialize the selected LLM provider.
-    llm = build_llm_client(llm_provider, api_key)
+    llm = build_llm_client(llm_provider, api_key, model=llm_model)
 
     sql_used: str | None = None
     rows: list[dict[str, Any]] = []
@@ -116,7 +118,10 @@ def answer_question(
                 raise
 
     # 5. VECTOR route or document part of HYBRID route.
-    if route in {"VECTOR", "HYBRID"} and target_doc_uri:
+    if not target_sql_uri and not target_doc_uri and session_chunks:
+        chunks = list(session_chunks)
+        route = "VECTOR"
+    elif route in {"VECTOR", "HYBRID"} and target_doc_uri:
         chunks = search_documents(
             target_doc_uri,
             question,
@@ -150,24 +155,46 @@ def answer_question(
         }
 
     # 8. Prepare context and question for the final LLM.
-    raw_context = (
-        f"SQL Rows ({len(rows)}): {rows[:25]}\n\n"
-        f"Document Chunks: {chunks}"
-    )
+    if not target_sql_uri and not target_doc_uri and not chunks:
+        route = "LLM"
+        llm_input = question
+        masked_input, pii_map = _mask_pii_if_available(llm_input)
+        system_prompt = (
+            "You are QueryBridge AI. No database or documents are connected in this session yet; "
+            "answer the user's question clearly, helpfully, and concisely."
+        )
+    elif not target_sql_uri and not target_doc_uri and chunks:
+        route = "VECTOR"
+        raw_context = f"Attached Document Chunks: {chunks}"
+        llm_input = (
+            f"Context:\n{raw_context}\n\n"
+            f"Question: {question}"
+        )
+        masked_input, pii_map = _mask_pii_if_available(llm_input)
+        system_prompt = (
+            "Answer ONLY from the provided Attached Document Chunks. "
+            "Cite exact sources as [filename p.X]. "
+            "If data is missing, state 'Not found in connected data'."
+        )
+    else:
+        raw_context = (
+            f"SQL Rows ({len(rows)}): {rows[:25]}\n\n"
+            f"Document Chunks: {chunks}"
+        )
 
-    llm_input = (
-        f"Context:\n{raw_context}\n\n"
-        f"Question: {question}"
-    )
+        llm_input = (
+            f"Context:\n{raw_context}\n\n"
+            f"Question: {question}"
+        )
 
-    # Mask the complete input in one pass to avoid token collisions.
-    masked_input, pii_map = _mask_pii_if_available(llm_input)
+        # Mask the complete input in one pass to avoid token collisions.
+        masked_input, pii_map = _mask_pii_if_available(llm_input)
 
-    system_prompt = (
-        "Answer ONLY from the provided SQL Rows and Document Chunks. "
-        "Cite exact table names or [filename p.X]. "
-        "If data is missing, state 'Not found in connected data'."
-    )
+        system_prompt = (
+            "Answer ONLY from the provided SQL Rows and Document Chunks. "
+            "Cite exact table names or [filename p.X]. "
+            "If data is missing, state 'Not found in connected data'."
+        )
 
     # 9. Generate the final answer using masked input.
     llm_out = llm.generate(

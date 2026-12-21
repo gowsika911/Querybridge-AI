@@ -20,10 +20,9 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import './ChatPage.css'
 
 const STARTERS = [
-  { label: 'Employee count', q: 'How many employees do we have across departments?' },
-  { label: 'Q4 Margin vs PDF', q: 'Compare Q4 regional margin in Postgres with Q4_Board_Deck.pdf' },
-  { label: 'Low-stock SKUs', q: 'List warehouse SKUs that dropped below 14 days safety stock' },
-  { label: 'Vendor renewals', q: 'Extract vendor renewal dates from Vendor_MSA.pdf' },
+  { label: 'Summarize tables', q: 'Show a summary of my connected database tables' },
+  { label: 'Search uploaded docs', q: 'Summarize key points from my uploaded documents' },
+  { label: 'Top records', q: 'List top 10 rows from the main table' },
 ]
 
 export default function ChatPage() {
@@ -31,22 +30,23 @@ export default function ChatPage() {
   const fileInputRef = useRef(null)
   const {
     connected,
-    hasSupabase,
-    lockedThread,
+    documents,
+    uploadingFile,
     messages,
     userEmail,
     workspaceError,
     clearWorkspaceError,
-    setSupabaseGateOpen,
     setFilesDrawerOpen,
     sendQuestion,
     uploadFile,
+    removeDocument,
     saveArtifact,
   } = useWorkspace()
 
   const [input, setInput] = useState('')
   const [plusOpen, setPlusOpen] = useState(false)
   const [copiedKey, setCopiedKey] = useState('')
+  const [dragOver, setDragOver] = useState(false)
 
   async function handleCopyText(key, text) {
     try {
@@ -60,9 +60,9 @@ export default function ChatPage() {
     }
   }
 
-  const rawName = (userEmail || 'Gowsika').split('@')[0]
+  const rawName = (userEmail || 'there').split('@')[0]
   const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1)
-  const isLocked = !connected && lockedThread
+  const isLocked = !connected
 
   async function submitPrompt() {
     if (!input.trim() || isLocked) return
@@ -85,21 +85,58 @@ export default function ChatPage() {
   }
 
   function handleTriggerUpload() {
-    if (!hasSupabase) {
-      setPlusOpen(false)
-      setSupabaseGateOpen(true)
-      return
-    }
+    setPlusOpen(false)
     fileInputRef.current?.click()
+  }
+
+  async function attachIncomingFiles(fileList) {
+    const files = Array.from(fileList || [])
+    if (!files.length) return
+    for (const rawFile of files) {
+      const needsUniqueName = !rawFile.name || rawFile.name === 'image.png'
+      const safeName = needsUniqueName ? `pasted-image-${Date.now()}.png` : rawFile.name
+      const normalizedFile =
+        safeName === rawFile.name
+          ? rawFile
+          : new File([rawFile], safeName, { type: rawFile.type || 'image/png' })
+      await uploadFile(normalizedFile, 'confidential')
+    }
+  }
+
+  async function handleComposerPaste(e) {
+    const clipboard = e.clipboardData
+    if (!clipboard) return
+    const pastedFiles = []
+    if (clipboard.files && clipboard.files.length > 0) {
+      for (const f of clipboard.files) pastedFiles.push(f)
+    } else if (clipboard.items) {
+      for (const item of clipboard.items) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile()
+          if (f) pastedFiles.push(f)
+        }
+      }
+    }
+    if (!pastedFiles.length) return
+    e.preventDefault()
+    await attachIncomingFiles(pastedFiles)
+  }
+
+  async function handleComposerDrop(e) {
+    e.preventDefault()
+    setDragOver(false)
+    if (isLocked) return
+    if (e.dataTransfer?.files?.length) {
+      await attachIncomingFiles(e.dataTransfer.files)
+    }
   }
 
   async function handleFileSelect(e) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const ok = await uploadFile(file, 'confidential')
+    await uploadFile(file, 'confidential')
     setPlusOpen(false)
-    if (ok) setFilesDrawerOpen(true)
   }
 
   const composerNode = (
@@ -168,18 +205,51 @@ export default function ChatPage() {
         </div>
       )}
 
-      <form className="chat-composer-box" onSubmit={handleSubmit}>
+      <form
+        className={`chat-composer-box ${dragOver ? 'drag-over' : ''}`}
+        onSubmit={handleSubmit}
+        onDragOver={(e) => {
+          e.preventDefault()
+          if (!isLocked) setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleComposerDrop}
+      >
+        {(documents.length > 0 || uploadingFile) && (
+          <div className="chat-attached-strip" aria-label="Attached documents">
+            {documents.map((doc) => (
+              <span key={doc.name} className="chat-attached-chip">
+                <FileText size={12} />
+                <span className="chat-attached-name">{doc.name}</span>
+                <span className="chat-attached-meta">{doc.parser}</span>
+                <button
+                  type="button"
+                  className="chat-attached-remove"
+                  aria-label={`Remove ${doc.name}`}
+                  onClick={() => removeDocument(doc.name)}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {uploadingFile && (
+              <span className="chat-attached-chip uploading">Attaching document...</span>
+            )}
+          </div>
+        )}
+
         <textarea
           className="chat-composer-textarea"
           rows={messages.length ? 1 : 2}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handleComposerPaste}
           disabled={isLocked}
           placeholder={
             isLocked
-              ? 'Reconnect your database to continue this thread...'
-              : 'How can I help you today?'
+              ? 'Setup required in Workspace Setup before chatting...'
+              : 'Ask a question, or press Ctrl+V to attach a document or image...'
           }
         />
 
@@ -248,11 +318,11 @@ export default function ChatPage() {
       {isLocked && (
         <div className="chat-gate-banner">
           <span>
-            <strong>409 CONNECT_YOUR_DATABASE:</strong> Session memory cleared. Thread history
-            remains readable.
+            <strong>Setup required:</strong> Enter your AI API Key in Workspace Setup to chat or
+            attach documents.
           </span>
           <button type="button" onClick={() => navigate('/setup')}>
-            Reconnect DB
+            Open Setup
           </button>
         </div>
       )}

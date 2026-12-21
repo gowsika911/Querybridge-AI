@@ -223,7 +223,7 @@ export default function LandingPage() {
         <div className="qb-topbar-inner">
           <div className="qb-topbar-left">
             <button type="button" className="qb-brand" onClick={() => scrollToSection('home')}>
-              <img src="/assets/logo.svg" alt="QueryBridge AI" />
+              <img src="/assets/logo.png" alt="QueryBridge AI" />
               <span>QueryBridge AI</span>
             </button>
           </div>

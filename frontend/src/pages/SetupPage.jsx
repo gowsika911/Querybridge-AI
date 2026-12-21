@@ -1,14 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
   Database,
-  ExternalLink,
   Eye,
   EyeOff,
-  FileUp,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
@@ -22,11 +21,15 @@ function SetupPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const needsSupabase = searchParams.get('focus') === 'supabase'
-  const { connectSession, dbUri: savedDbUri, liveDbUri: savedLiveUri, provider: savedProv } =
-    useWorkspace()
+  const {
+    connectSession,
+    dbUri: savedDbUri,
+    liveDbUri: savedLiveUri,
+    provider: savedProv,
+    llmModel: savedModel,
+  } = useWorkspace()
 
-  const [dbUri, setDbUri] = useState(savedDbUri)
-  const [liveDbUri, setLiveDbUri] = useState(savedLiveUri)
+  const [liveDbUri, setLiveDbUri] = useState(savedLiveUri || savedDbUri || '')
   const [provider, setProvider] = useState(savedProv || 'gemini')
   const [apiKey, setApiKey] = useState(() => {
     try {
@@ -42,23 +45,77 @@ function SetupPage() {
       return false
     }
   })
-  const [showPassword, setShowPassword] = useState(false)
+  const [models, setModels] = useState([])
+  const [selectedModel, setSelectedModel] = useState(savedModel || '')
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [modelsStatus, setModelsStatus] = useState('')
+  const [modelsError, setModelsError] = useState('')
+  const [showDbUri, setShowDbUri] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [connection, setConnection] = useState(null)
 
+  async function fetchAvailableModels(targetProvider, targetKey) {
+    const trimmedKey = (targetKey || '').trim()
+    if (!trimmedKey || trimmedKey.length < 8) {
+      setModels([])
+      setSelectedModel('')
+      setModelsStatus('')
+      setModelsError('')
+      return
+    }
+
+    setModelsLoading(true)
+    setModelsError('')
+    setModelsStatus('Checking live models for your API key...')
+    try {
+      const res = await api.post('/api/models', {
+        llm_provider: targetProvider,
+        api_key: trimmedKey,
+        verify: true,
+      })
+      const list = Array.isArray(res.data?.models) ? res.data.models : []
+      setModels(list)
+      const preferred =
+        res.data?.default_model || (list.length > 0 ? list[0].id : '')
+      setSelectedModel(preferred)
+      if (list.length > 0) {
+        setModelsStatus(`${list.length} active model(s) loaded for ${targetProvider.toUpperCase()}`)
+      } else {
+        setModelsStatus('')
+        setModelsError('No active models returned for this API key.')
+      }
+    } catch (err) {
+      setModels([])
+      setSelectedModel('')
+      setModelsStatus('')
+      setModelsError(formatApiError(err, 'Could not verify models for this API key.'))
+    } finally {
+      setModelsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const trimmed = apiKey.trim()
+    if (!trimmed || trimmed.length < 10) {
+      return undefined
+    }
+    const timer = window.setTimeout(() => {
+      fetchAvailableModels(provider, trimmed)
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [provider, apiKey])
+
   async function handleConnect(e) {
     e.preventDefault()
-    if (!dbUri.trim() && !liveDbUri.trim()) {
-      setError('Connect at least one database (Empty Supabase or Existing Data DB), or try Demo Workspace.')
+    const cleanUri = liveDbUri.trim()
+    const cleanKey = apiKey.trim()
+
+    if (!cleanKey) {
+      setError('API Key is required.')
       return
     }
-    if (!dbUri.trim() && liveDbUri.trim()) {
-      setError(
-        'M1 backend requires your Empty Supabase Pooler URI first (Existing Data DB URI is optional). Add Empty Supabase URI above or use Demo Workspace.'
-      )
-      return
-    }
+
     setLoading(true)
     setError('')
     setConnection(null)
@@ -76,52 +133,30 @@ function SetupPage() {
 
     try {
       const response = await api.post('/api/connect-supabase', {
-        db_uri: dbUri.trim(),
-        live_db_uri: liveDbUri.trim() || null,
+        db_uri: cleanUri || null,
+        live_db_uri: null,
         llm_provider: provider,
-        api_key: apiKey || null,
+        llm_model: selectedModel || null,
+        api_key: cleanKey,
       })
 
       setConnection(response.data)
       connectSession({
-        nextDbUri: dbUri.trim(),
-        nextLiveDbUri: liveDbUri.trim(),
+        nextDbUri: cleanUri,
+        nextLiveDbUri: '',
         nextProvider: provider,
-        nextApiKey: apiKey,
+        nextLlmModel: selectedModel || '',
+        nextApiKey: cleanKey,
         nextSessionToken: response.data?.session_token || '',
         backendDocs: response.data?.documents || [],
         backendTables: response.data?.tables || [],
-        demoMode: false,
       })
       navigate('/chat')
     } catch (err) {
-      // Allow previewing the workspace smoothly if local FastAPI server isn't running
-      if (!err.response) {
-        connectSession({
-          nextDbUri: dbUri.trim(),
-          nextLiveDbUri: liveDbUri.trim(),
-          nextProvider: provider,
-          nextApiKey: apiKey,
-          demoMode: false,
-        })
-        navigate('/chat')
-        return
-      }
       setError(formatApiError(err, 'Connection failed.'))
     } finally {
       setLoading(false)
     }
-  }
-
-  function handleDemoWorkspace() {
-    connectSession({
-      nextDbUri: '',
-      nextLiveDbUri: '',
-      nextProvider: provider,
-      nextApiKey: '',
-      demoMode: true,
-    })
-    navigate('/chat')
   }
 
   return (
@@ -131,7 +166,7 @@ function SetupPage() {
       <header className="setup-navbar">
         <div className="setup-navbar-inner">
           <Link to="/" className="setup-logo">
-            <img src="/assets/logo.svg" alt="QueryBridge AI" className="setup-logo-img" />
+            <img src="/assets/logo.png" alt="QueryBridge AI" className="setup-logo-img" />
             <span>QueryBridge AI</span>
           </Link>
 
@@ -158,16 +193,12 @@ function SetupPage() {
           </h1>
 
           <p className="setup-lead">
-            Link an empty Supabase to store uploaded files, your existing Read-Only DB to query
-            tables, or both. Credentials stay in session memory only.
+            Pick your AI Provider and enter your API Key to open the workspace, or connect your
+            Existing Data DB (Read-Only SQL) to query tables in chat. Credentials stay in session
+            memory only.
           </p>
 
           <div className="setup-flow-pills" aria-label="Database roles">
-            <span className="setup-step-pill">
-              <FileUp size={12} />
-              <span>Empty Supabase (Uploads)</span>
-            </span>
-            <Plus size={13} className="setup-step-sep" />
             <span className="setup-step-pill">
               <Database size={12} />
               <span>Data DB (SQL)</span>
@@ -187,59 +218,37 @@ function SetupPage() {
             <div className="setup-card">
               <h2>Connect databases</h2>
               <p className="setup-description">
-                Provide at least one connection URI below to unlock your workspace.
+                Enter your AI API key below to open your workspace, with or without a database URI.
               </p>
 
               {needsSupabase && (
                 <div className="setup-nudge-banner">
-                  <strong>Upload storage needed:</strong> Create an empty Supabase project and
-                  paste its Session Pooler URI below to upload PDFs, Docs, or Spreadsheets.
+                  <strong>Database connection needed:</strong> Paste your Read-Only Postgres or
+                  Supabase URI and your AI API key below to continue.
                 </div>
               )}
 
               <form onSubmit={handleConnect} className="setup-form" autoComplete="off">
                 <div className="setup-field">
-                  <div className="setup-field-head">
-                    <label htmlFor="setup-db-uri">Empty Supabase URI (For File Uploads)</label>
-                    <a
-                      href="https://supabase.com/dashboard"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="setup-create-link"
-                    >
-                      <span>Create empty</span>
-                      <ExternalLink size={11} />
-                    </a>
-                  </div>
+                  <label htmlFor="setup-live-uri">Existing Data DB URI (Read-Only SQL)</label>
                   <div className="setup-password-wrapper">
                     <input
-                      id="setup-db-uri"
-                      type={showPassword ? 'text' : 'password'}
-                      placeholder="Paste empty Supabase Pooler URI"
+                      id="setup-live-uri"
+                      type={showDbUri ? 'text' : 'password'}
+                      placeholder="Paste your Read-Only Postgres URI"
                       autoFocus={needsSupabase}
-                      value={dbUri}
-                      onChange={(e) => setDbUri(e.target.value)}
+                      value={liveDbUri}
+                      onChange={(e) => setLiveDbUri(e.target.value)}
                     />
                     <button
                       type="button"
                       className="setup-show-password"
-                      aria-label={showPassword ? 'Hide URI' : 'Show URI'}
-                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showDbUri ? 'Hide URI' : 'Show URI'}
+                      onClick={() => setShowDbUri(!showDbUri)}
                     >
-                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      {showDbUri ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
                   </div>
-                </div>
-
-                <div className="setup-field">
-                  <label htmlFor="setup-live-uri">Existing Data DB URI (Read-Only SQL)</label>
-                  <input
-                    id="setup-live-uri"
-                    type="password"
-                    placeholder="Paste your Read-Only Postgres URI"
-                    value={liveDbUri}
-                    onChange={(e) => setLiveDbUri(e.target.value)}
-                  />
                 </div>
 
                 <div className="setup-field-row">
@@ -248,24 +257,77 @@ function SetupPage() {
                     <select
                       id="setup-provider"
                       value={provider}
-                      onChange={(e) => setProvider(e.target.value)}
+                      onChange={(e) => {
+                        setProvider(e.target.value)
+                        setModels([])
+                        setSelectedModel('')
+                        setModelsStatus('')
+                        setModelsError('')
+                      }}
                     >
-                      <option value="gemini">Google Gemini 2.5</option>
-                      <option value="openai">Groq / OpenAI</option>
-                      <option value="ollama">Ollama Local</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="groq">Groq (Free Models)</option>
+                      <option value="openai">OpenAI</option>
                     </select>
                   </div>
 
                   <div className="setup-field">
-                    <label htmlFor="setup-api-key">API Key (Optional)</label>
+                    <label htmlFor="setup-api-key">API Key *</label>
                     <input
                       id="setup-api-key"
                       type="password"
-                      placeholder="Leave blank if set in server .env"
+                      placeholder="Enter required API key"
+                      required
                       value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
+                      onChange={(e) => {
+                        const nextKey = e.target.value
+                        setApiKey(nextKey)
+                        if (nextKey.trim().length < 10) {
+                          setModels([])
+                          setSelectedModel('')
+                          setModelsStatus('')
+                          setModelsError('')
+                        }
+                      }}
                     />
                   </div>
+                </div>
+
+                <div className="setup-field">
+                  <div className="setup-field-head">
+                    <label htmlFor="setup-model">Available Models (For Entered Key)</label>
+                    <button
+                      type="button"
+                      className="setup-refresh-models"
+                      disabled={modelsLoading || !apiKey.trim()}
+                      onClick={() => fetchAvailableModels(provider, apiKey)}
+                    >
+                      <RefreshCw size={11} className={modelsLoading ? 'spin' : ''} />
+                      <span>{modelsLoading ? 'Checking...' : 'Load models'}</span>
+                    </button>
+                  </div>
+                  <select
+                    id="setup-model"
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    disabled={modelsLoading || models.length === 0}
+                  >
+                    {models.length === 0 ? (
+                      <option value="">
+                        {modelsLoading
+                          ? 'Detecting available models...'
+                          : 'Enter API key above to load available models'}
+                      </option>
+                    ) : (
+                      models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  {modelsStatus && <div className="setup-models-status">{modelsStatus}</div>}
+                  {modelsError && <div className="setup-models-error">{modelsError}</div>}
                 </div>
 
                 <label className="setup-remember-row">
@@ -291,10 +353,6 @@ function SetupPage() {
 
                 <button type="submit" className="setup-submit" disabled={loading}>
                   {loading ? 'Connecting securely...' : 'Connect & Open Workspace'}
-                </button>
-
-                <button type="button" className="setup-demo-btn" onClick={handleDemoWorkspace}>
-                  Continue with Demo Workspace
                 </button>
               </form>
 

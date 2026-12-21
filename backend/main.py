@@ -36,7 +36,11 @@ from backend.core.config import redact_db_uri, settings
 from backend.core.session_vault import (
     compute_db_fingerprint,
     create_session,
+    delete_session_doc,
     get_session,
+    list_session_docs,
+    save_session_doc,
+    search_session_docs,
     wipe_session,
 )
 from backend.core.supabase_init import init_user_supabase
@@ -73,13 +77,20 @@ class LoginRequest(BaseModel):
 
 
 class ConnectSupabaseRequest(BaseModel):
-    db_uri: str = Field(..., description="User's Supabase Session Pooler PostgreSQL URI (Zone 2)")
+    db_uri: Optional[str] = Field(default=None, description="Primary PostgreSQL / Supabase URI (Zone 2)")
     live_db_uri: Optional[str] = Field(
         default=None,
         description="Optional read-only Company Live PostgreSQL URI (Zone 3)",
     )
-    llm_provider: Optional[str] = Field(default="gemini", description="gemini | openai | ollama")
+    llm_provider: Optional[str] = Field(default="gemini", description="gemini | groq | openai | ollama")
+    llm_model: Optional[str] = Field(default=None, description="Selected LLM model ID")
     api_key: Optional[str] = Field(default=None, description="User's runtime LLM API key")
+
+
+class ModelsRequest(BaseModel):
+    llm_provider: str = Field(default="gemini", description="gemini | groq | openai")
+    api_key: str = Field(..., min_length=1, description="Runtime BYOK API key (never persisted)")
+    verify: bool = Field(default=True, description="Probe candidate models to filter deprecated 404 models")
 
 
 class ChatRequest(BaseModel):
@@ -87,7 +98,8 @@ class ChatRequest(BaseModel):
     thread_id: Optional[str] = Field(default=None, description="Existing or new chat thread ID")
     db_uri: Optional[str] = Field(default=None, description="Optional direct Supabase URI (prefer X-Session-Token)")
     live_db_uri: Optional[str] = Field(default=None, description="Optional read-only Company Live URI")
-    llm_provider: str = Field(default="gemini", description="gemini | openai | ollama")
+    llm_provider: str = Field(default="gemini", description="gemini | groq | openai | ollama")
+    llm_model: Optional[str] = Field(default=None, description="Optional selected model ID")
     api_key: Optional[str] = Field(default=None, description="Optional runtime LLM API key")
     category: Optional[str] = Field(default=None, description="Optional document category filter")
     doc_year: Optional[int] = Field(default=None, description="Optional document year filter")
@@ -228,38 +240,67 @@ def auth_login(payload: LoginRequest) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Login failed: {exc}") from exc
 
 
+@app.post("/api/models")
+def discover_provider_models(payload: ModelsRequest) -> dict[str, Any]:
+    """List verified active models for the entered Gemini, Groq, or OpenAI API key."""
+    try:
+        from backend.llm.openai_client import list_provider_models
+
+        return list_provider_models(
+            provider=payload.llm_provider,
+            api_key=payload.api_key,
+            verify=payload.verify,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Model lookup failed: {exc}") from exc
+
+
 @app.post("/api/connect-supabase")
 def connect_supabase(
     payload: ConnectSupabaseRequest,
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Connect User Supabase (Zone 2) + optional Company Live RO DB (Zone 3) and mint RAM session_token."""
+    """Connect User Postgres / Supabase + optional Company Live RO DB and mint RAM session_token."""
     t0 = time.monotonic()
-    try:
-        conn_info = test_connection(payload.db_uri)
-        init_info = init_user_supabase(payload.db_uri)
-        tables = discover_schema(payload.db_uri, include_samples=False, use_cache=False)
-        documents = list_documents(payload.db_uri)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        safe_uri = redact_db_uri(payload.db_uri)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Could not connect or initialize Supabase ({safe_uri}): {exc}",
-        ) from exc
+    primary_uri = (payload.db_uri or payload.live_db_uri or "").strip()
+    clean_key = (payload.api_key or "").strip()
+    if not primary_uri and not clean_key:
+        raise HTTPException(status_code=400, detail="Database URI or API Key is required.")
+
+    if primary_uri:
+        try:
+            conn_info = test_connection(primary_uri)
+            init_info = init_user_supabase(primary_uri)
+            tables = discover_schema(primary_uri, include_samples=False, use_cache=False)
+            documents = list_documents(primary_uri)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            safe_uri = redact_db_uri(primary_uri)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not connect or initialize Database ({safe_uri}): {exc}",
+            ) from exc
+    else:
+        conn_info = {}
+        init_info = {"pgvector_initialized": False, "read_only": True}
+        tables = []
+        documents = []
 
     live_tables: list[dict] = []
     live_connected = False
-    if payload.live_db_uri and payload.live_db_uri.strip():
+    extra_live = (payload.live_db_uri or "").strip()
+    if extra_live and extra_live != primary_uri:
         try:
-            test_connection(payload.live_db_uri)
+            test_connection(extra_live)
             live_tables = discover_schema(
-                payload.live_db_uri, include_samples=False, use_cache=False
+                extra_live, include_samples=False, use_cache=False
             )
             live_connected = True
         except Exception as exc:
-            safe_live = redact_db_uri(payload.live_db_uri)
+            safe_live = redact_db_uri(extra_live)
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not connect Company Live DB ({safe_live}): {exc}",
@@ -270,12 +311,13 @@ def connect_supabase(
     session_token = create_session(
         company_id=cid,
         user_id=uid,
-        db_uri=payload.db_uri,
-        live_db_uri=payload.live_db_uri or "",
+        db_uri=primary_uri,
+        live_db_uri=extra_live if extra_live != primary_uri else "",
         llm_provider=payload.llm_provider or "gemini",
         api_key=payload.api_key or "",
+        llm_model=payload.llm_model or "",
     )
-    fingerprint = compute_db_fingerprint(payload.db_uri, payload.live_db_uri or "")
+    fingerprint = compute_db_fingerprint(primary_uri, extra_live if extra_live != primary_uri else "")
     log_audit_event(
         settings.app_db_url,
         cid,
@@ -402,9 +444,9 @@ async def upload_file(
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
     if not effective_uri:
         effective_uri = (x_db_uri or "").strip()
-    if not effective_uri and storage_scope.strip().lower() == "general" and settings.app_db_url:
+    if not effective_uri and not x_session_token and storage_scope.strip().lower() == "general" and settings.app_db_url:
         effective_uri = settings.app_db_url
-    if not effective_uri:
+    if not effective_uri and not x_session_token:
         raise HTTPException(
             status_code=400,
             detail="X-Session-Token, db_uri form field, or X-DB-URI header is required.",
@@ -432,7 +474,70 @@ async def upload_file(
     cid = user["company_id"] if user else "default"
     uid = user["sub"] if user else "anonymous"
     try:
-        if ext in TABULAR_EXTENSIONS:
+        if not effective_uri and x_session_token:
+            expected_cid = user["company_id"] if user else None
+            if ext in TABULAR_EXTENSIONS:
+                import io
+                import pandas as pd
+
+                df = (
+                    pd.read_csv(io.BytesIO(file_bytes))
+                    if ext == ".csv"
+                    else pd.read_excel(io.BytesIO(file_bytes))
+                )
+                preview_lines = [
+                    f"Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
+                    df.head(60).to_string(index=False),
+                ]
+                from backend.rag.chunker import chunk_pages
+
+                ram_chunks = chunk_pages(
+                    [{"page": 1, "text": "\n".join(preview_lines)}],
+                    filename,
+                )
+                save_session_doc(
+                    x_session_token,
+                    filename,
+                    ram_chunks,
+                    file_type=ext.lstrip("."),
+                    category=category,
+                    expected_company_id=expected_cid,
+                )
+                out = {
+                    "filename": filename,
+                    "file_type": ext.lstrip("."),
+                    "chunk_count": len(ram_chunks),
+                    "row_count": int(len(df)),
+                    "ocr_pages": 0,
+                    "category": category,
+                    "storage": "session_ram",
+                    "action": "indexed_in_ram",
+                }
+            else:
+                from backend.rag.chunker import chunk_pages
+                from backend.rag.doc_parser import parse_document
+
+                pages = parse_document(filename, file_bytes)
+                ram_chunks = chunk_pages(pages, filename)
+                ocr_pages = sum(1 for p in pages if p.get("ocr_used"))
+                save_session_doc(
+                    x_session_token,
+                    filename,
+                    ram_chunks,
+                    file_type=ext.lstrip("."),
+                    category=category,
+                    expected_company_id=expected_cid,
+                )
+                out = {
+                    "filename": filename,
+                    "file_type": ext.lstrip("."),
+                    "chunk_count": len(ram_chunks),
+                    "ocr_pages": ocr_pages,
+                    "category": category,
+                    "storage": "session_ram",
+                    "action": "indexed_in_ram",
+                }
+        elif ext in TABULAR_EXTENSIONS:
             out = load_tabular_file(effective_uri, filename, file_bytes)
         else:
             try:
@@ -477,8 +582,11 @@ def get_files(
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """List synced documents and SQL tables currently inside the user's Supabase DB."""
+    """List synced documents and SQL tables currently inside the user's Supabase DB or RAM session."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri and x_session_token:
+        docs = list_session_docs(x_session_token, expected_company_id=user["company_id"] if user else None)
+        return {"documents": docs, "tables": []}
     if not effective_uri:
         raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
@@ -505,6 +613,15 @@ def remove_file(
 ) -> dict[str, Any]:
     """Delete an indexed document (cascade chunks) or drop a user-uploaded SQL table."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if not effective_uri and x_session_token:
+        removed = delete_session_doc(
+            x_session_token,
+            target_name,
+            expected_company_id=user["company_id"] if user else None,
+        )
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"File '{target_name}' not found.")
+        return {"deleted": target_name, "kind": "session_ram"}
     if not effective_uri:
         raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
 
@@ -531,7 +648,7 @@ def chat(
     thread_id = (payload.thread_id or "").strip()
 
     # Enforce DB Reconnect Gate when user opens/continues a saved thread without a connected session
-    if user and thread_id and not x_session_token and not payload.db_uri:
+    if user and thread_id and not x_session_token and not payload.db_uri and not payload.api_key:
         existing_thread = get_chat_session(settings.app_db_url, cid, thread_id)
         if existing_thread is not None or not x_session_token:
             log_audit_event(settings.app_db_url, cid, uid, "DISCONNECT_GATE", "blocked")
@@ -549,7 +666,8 @@ def chat(
         payload.db_uri,
         payload.live_db_uri,
     )
-    if not effective_db and not effective_live:
+    active_key = (vault_key if x_session_token else payload.api_key) or ""
+    if not effective_db and not effective_live and not active_key.strip():
         raise HTTPException(
             status_code=409,
             detail={
@@ -572,6 +690,25 @@ def chat(
 
     provider = vault_provider if x_session_token else payload.llm_provider
     api_key = vault_key if x_session_token else payload.api_key
+    llm_model = payload.llm_model
+    if x_session_token and not llm_model:
+        try:
+            sess_meta = get_session(
+                x_session_token,
+                expected_company_id=user["company_id"] if user else None,
+            )
+            llm_model = sess_meta.get("llm_model") or None
+        except PermissionError:
+            llm_model = None
+
+    session_chunks: list[dict[str, Any]] = []
+    if not effective_db and not effective_live and x_session_token:
+        session_chunks = search_session_docs(
+            x_session_token,
+            payload.question,
+            top_k=6,
+            expected_company_id=user["company_id"] if user else None,
+        )
 
     result: Optional[dict[str, Any]] = None
     try:
@@ -585,6 +722,8 @@ def chat(
             api_key=api_key,
             category=payload.category,
             doc_year=payload.doc_year,
+            llm_model=llm_model,
+            session_chunks=session_chunks or None,
         )
     except ImportError:
         pass

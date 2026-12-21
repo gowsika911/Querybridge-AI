@@ -3,9 +3,8 @@ const CORE_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/assets/logo.svg',
-  '/assets/icon-192.png',
-  '/assets/icon-512.png',
+  '/assets/logo.png',
+  '/assets/logo-192.png',
 ]
 
 self.addEventListener('install', (event) => {
