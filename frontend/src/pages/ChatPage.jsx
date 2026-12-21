@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import WorkspaceShell from '../components/WorkspaceShell'
+import FormattedAnswer from '../components/FormattedAnswer'
 import { useWorkspace } from '../context/WorkspaceContext'
 import './ChatPage.css'
 
@@ -385,7 +386,7 @@ export default function ChatPage() {
                       </div>
                     </div>
 
-                    <p className="chat-msg-text">{m.text}</p>
+                    <FormattedAnswer text={m.text} />
 
                     {m.stats && (
                       <div className="chat-stat-strip">
@@ -418,6 +419,25 @@ export default function ChatPage() {
                           </tbody>
                         </table>
                       </div>
+                    )}
+
+                    {m.excerpts?.length > 0 && (
+                      <details className="chat-sql-details">
+                        <summary>
+                          <ChevronRight size={14} /> View source excerpts ({m.excerpts.length})
+                        </summary>
+                        <div className="chat-excerpt-list">
+                          {m.excerpts.map((ex, ei) => (
+                            <div key={ei} className="chat-excerpt-card">
+                              <div className="chat-excerpt-head">
+                                <strong>{ex.file}</strong>
+                                <span>{ex.page}</span>
+                              </div>
+                              <p>{ex.text}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
                     )}
 
                     {m.sql && (

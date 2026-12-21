@@ -264,6 +264,20 @@ export function WorkspaceProvider({ children }) {
         const hasSqlRows = Boolean(res.data.rows?.length)
         const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
         const citationsList = Array.isArray(res.data.citations) ? res.data.citations : []
+        // Group citations cleanly by filename: "file.pdf · p.1, p.2"
+        const groupedCites = new Map()
+        for (const c of citationsList) {
+          const fname = String(c.filename || 'document')
+          const pg = Number(c.page_number)
+          if (!groupedCites.has(fname)) groupedCites.set(fname, new Set())
+          if (Number.isFinite(pg) && pg > 0) groupedCites.get(fname).add(pg)
+        }
+        const citeSummary = Array.from(groupedCites.entries())
+          .map(([fname, pages]) => {
+            const sorted = Array.from(pages).sort((a, b) => a - b)
+            return sorted.length ? `${fname} · ${sorted.map((p) => `p.${p}`).join(', ')}` : fname
+          })
+          .join(' | ')
         const routeLabel =
           res.data.route === 'VECTOR'
             ? 'Document Search'
@@ -281,25 +295,18 @@ export function WorkspaceProvider({ children }) {
         reply = {
           role: 'a',
           route: res.data.route || 'HYBRID',
-          cite:
-            citationsList.map((c) => `${c.filename} · p.${c.page_number}`).join(', ') ||
-            (hasSupabase || hasLiveDb ? 'Connected Workspace' : 'AI Session'),
+          cite: citeSummary || (hasSupabase || hasLiveDb ? 'Connected Workspace' : 'AI Session'),
           text: res.data.answer,
           stats: statChips,
-          columns: hasSqlRows
-            ? Object.keys(res.data.rows[0])
-            : chunks.length
-              ? ['Source File', 'Page', 'Excerpt']
-              : undefined,
-          rows: hasSqlRows
-            ? res.data.rows.map((r) => Object.values(r).map(String))
-            : chunks.length
-              ? chunks.map((c) => [
-                  String(c.filename || 'document'),
-                  `p.${c.page_number ?? 1}`,
-                  String(c.content || '').slice(0, 180),
-                ])
-              : undefined,
+          columns: hasSqlRows ? Object.keys(res.data.rows[0]) : undefined,
+          rows: hasSqlRows ? res.data.rows.map((r) => Object.values(r).map(String)) : undefined,
+          excerpts: chunks.length
+            ? chunks.map((c) => ({
+                file: String(c.filename || 'document'),
+                page: `p.${c.page_number ?? 1}`,
+                text: String(c.content || '').trim().slice(0, 240),
+              }))
+            : undefined,
           sql: res.data.sql_used || undefined,
         }
       }
