@@ -25,6 +25,37 @@ function mapBackendFiles(backendDocs = [], backendTables = []) {
   return [...mappedDocs, ...mappedTables]
 }
 
+function formatRouteLabel(route) {
+  if (route === 'VECTOR' || route === 'DOCUMENT RAG') return 'Document Search'
+  if (route === 'SQL' || route === 'READ-ONLY SQL') return 'Read-Only SQL'
+  if (route === 'ERROR') return 'Error'
+  return 'SQL + Docs'
+}
+
+function formatGroupedCitations(citationsList = []) {
+  const grouped = new Map()
+  for (const c of citationsList || []) {
+    const fname = String(c.filename || 'document')
+    const pg = Number(c.page_number)
+    if (!grouped.has(fname)) grouped.set(fname, new Set())
+    if (Number.isFinite(pg) && pg > 0) grouped.get(fname).add(pg)
+  }
+  return Array.from(grouped.entries())
+    .map(([fname, pages]) => {
+      const sorted = Array.from(pages).sort((a, b) => a - b)
+      return sorted.length ? `${fname} · ${sorted.map((p) => `p.${p}`).join(', ')}` : fname
+    })
+    .join(' | ')
+}
+
+function buildStatChips({ route, rowCount = 0, citationCount = 0, tokensUsed = 0 }) {
+  const chips = [formatRouteLabel(route)]
+  if (rowCount > 0) chips.push(`${rowCount} rows`)
+  if (citationCount > 0) chips.push(`${citationCount} source${citationCount > 1 ? 's' : ''}`)
+  if (Number(tokensUsed) > 0) chips.push(`${tokensUsed} tokens`)
+  return chips
+}
+
 export function WorkspaceProvider({ children }) {
   const [dbUri, setDbUri] = useState('')
   const [liveDbUri, setLiveDbUri] = useState('')
@@ -69,10 +100,14 @@ export function WorkspaceProvider({ children }) {
               route: m.route || 'HYBRID',
               cite:
                 Array.isArray(m.citations) && m.citations.length
-                  ? m.citations.map((c) => `${c.filename} · p.${c.page_number}`).join(', ')
+                  ? formatGroupedCitations(m.citations)
                   : 'Saved History',
               text: m.text,
-              stats: [`${m.tokens_used ?? 0} tokens`, m.route || 'HYBRID'],
+              stats: buildStatChips({
+                route: m.route,
+                citationCount: Array.isArray(m.citations) ? m.citations.length : 0,
+                tokensUsed: m.tokens_used,
+              }),
             }
       ),
     }))
@@ -264,34 +299,13 @@ export function WorkspaceProvider({ children }) {
         const hasSqlRows = Boolean(res.data.rows?.length)
         const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
         const citationsList = Array.isArray(res.data.citations) ? res.data.citations : []
-        // Group citations cleanly by filename: "file.pdf · p.1, p.2"
-        const groupedCites = new Map()
-        for (const c of citationsList) {
-          const fname = String(c.filename || 'document')
-          const pg = Number(c.page_number)
-          if (!groupedCites.has(fname)) groupedCites.set(fname, new Set())
-          if (Number.isFinite(pg) && pg > 0) groupedCites.get(fname).add(pg)
-        }
-        const citeSummary = Array.from(groupedCites.entries())
-          .map(([fname, pages]) => {
-            const sorted = Array.from(pages).sort((a, b) => a - b)
-            return sorted.length ? `${fname} · ${sorted.map((p) => `p.${p}`).join(', ')}` : fname
-          })
-          .join(' | ')
-        const routeLabel =
-          res.data.route === 'VECTOR'
-            ? 'Document Search'
-            : res.data.route === 'SQL'
-              ? 'Read-Only SQL'
-              : 'SQL + Docs'
-        const statChips = [routeLabel]
-        if (hasSqlRows) statChips.push(`${res.data.rows.length} rows`)
-        if (citationsList.length) {
-          statChips.push(`${citationsList.length} source${citationsList.length > 1 ? 's' : ''}`)
-        }
-        if (Number(res.data.tokens_used) > 0) {
-          statChips.push(`${res.data.tokens_used} tokens`)
-        }
+        const citeSummary = formatGroupedCitations(citationsList)
+        const statChips = buildStatChips({
+          route: res.data.route,
+          rowCount: hasSqlRows ? res.data.rows.length : 0,
+          citationCount: citationsList.length,
+          tokensUsed: res.data.tokens_used,
+        })
         reply = {
           role: 'a',
           route: res.data.route || 'HYBRID',

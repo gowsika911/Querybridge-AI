@@ -238,6 +238,14 @@
   gap: 10px;
 }
 
+.chat-ans-heading {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--qb-ink);
+  letter-spacing: -0.01em;
+}
+
 .chat-ans-list {
   margin: 0;
   padding-left: 20px;
