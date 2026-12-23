@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
+import re
 import threading
 from typing import Any, Optional
 
@@ -16,6 +18,7 @@ _MEM_SESSIONS: dict[str, dict[str, Any]] = {}
 _MEM_CHATS: list[dict[str, Any]] = []
 _MEM_ARTIFACTS: list[dict[str, Any]] = []
 _MEM_EVENTS: list[dict[str, Any]] = []
+_MEM_DOCS: dict[tuple[str, str, str], dict[str, Any]] = {}
 _ART_SEQ = 0
 
 
@@ -599,4 +602,405 @@ def clear_workspace_for_tests() -> None:
         _MEM_CHATS.clear()
         _MEM_ARTIFACTS.clear()
         _MEM_EVENTS.clear()
+        _MEM_DOCS.clear()
         _ART_SEQ = 0
+
+
+def get_user_artifact(
+    app_db_uri: str,
+    company_id: str,
+    user_id: str,
+    artifact_id: int,
+) -> Optional[dict[str, Any]]:
+    cid = (company_id or "default").strip() or "default"
+    if app_db_uri:
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                row = conn.execute(
+                    text(
+                        """
+                        SELECT id, thread_id, folder_name, filename, mime_type, content_text, created_at
+                        FROM qb_user_artifacts
+                        WHERE id = :aid AND company_id = :cid AND user_id = :uid
+                        """
+                    ),
+                    {"aid": artifact_id, "cid": cid, "uid": user_id},
+                ).fetchone()
+                if row:
+                    return {
+                        "id": int(row[0]),
+                        "thread_id": row[1],
+                        "folder_name": row[2],
+                        "filename": row[3],
+                        "mime_type": row[4],
+                        "content_text": row[5],
+                        "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else str(row[6]),
+                    }
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+
+    with _MEM_LOCK:
+        for a in _MEM_ARTIFACTS:
+            if a["id"] == artifact_id and a["company_id"] == cid and a["user_id"] == user_id:
+                return dict(a)
+    return None
+
+
+def _ensure_permanent_docs_schema(conn: Any) -> None:
+    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'anonymous';"))
+    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT NOT NULL DEFAULT 0;"))
+    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS row_count INT;"))
+    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS ocr_pages INT NOT NULL DEFAULT 0;"))
+    conn.execute(text("ALTER TABLE qb_documents DROP CONSTRAINT IF EXISTS qb_documents_company_id_filename_key;"))
+    conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS qb_documents_company_user_fn_idx "
+            "ON qb_documents (company_id, user_id, filename);"
+        )
+    )
+
+
+def save_permanent_user_doc(
+    app_db_uri: str,
+    company_id: str,
+    user_id: str,
+    filename: str,
+    file_type: str,
+    file_size_bytes: int,
+    chunks: list[dict[str, Any]],
+    category: str = "confidential",
+    doc_year: Optional[int] = None,
+    row_count: Optional[int] = None,
+    ocr_pages: int = 0,
+) -> dict[str, Any]:
+    """Persist user's uploaded file & chunks permanently in Neon App DB (qb_documents + qb_chunks)."""
+    cid = (company_id or "default").strip() or "default"
+    uid = str(user_id or "anonymous")
+    clean_name = filename.strip()
+    content_blob = "\n".join(str(c.get("content") or "") for c in chunks)
+    fhash = hashlib.sha256(content_blob.encode("utf-8", errors="ignore")).hexdigest()[:32]
+    now_iso = _now_iso()
+
+    if app_db_uri:
+        embeddings: list[list[float]] | None = None
+        try:
+            from backend.rag.embedder import embed_texts
+
+            texts = [str(c.get("content") or "") for c in chunks]
+            if texts:
+                embeddings = embed_texts(texts)
+        except Exception:
+            embeddings = None
+
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                _ensure_permanent_docs_schema(conn)
+                doc_id = conn.execute(
+                    text(
+                        """
+                        INSERT INTO qb_documents
+                            (company_id, user_id, filename, file_type, file_hash, category, doc_year, file_size_bytes, row_count, ocr_pages, updated_at)
+                        VALUES (:cid, :uid, :fn, :ft, :fh, :cat, :dy, :sz, :rc, :ocr, NOW())
+                        ON CONFLICT (company_id, user_id, filename) DO UPDATE SET
+                            file_type = EXCLUDED.file_type,
+                            file_hash = EXCLUDED.file_hash,
+                            category = EXCLUDED.category,
+                            doc_year = EXCLUDED.doc_year,
+                            file_size_bytes = EXCLUDED.file_size_bytes,
+                            row_count = EXCLUDED.row_count,
+                            ocr_pages = EXCLUDED.ocr_pages,
+                            updated_at = NOW()
+                        RETURNING id
+                        """
+                    ),
+                    {
+                        "cid": cid,
+                        "uid": uid,
+                        "fn": clean_name,
+                        "ft": file_type,
+                        "fh": fhash,
+                        "cat": category,
+                        "dy": doc_year,
+                        "sz": int(file_size_bytes),
+                        "rc": row_count,
+                        "ocr": int(ocr_pages),
+                    },
+                ).scalar()
+
+                conn.execute(text("DELETE FROM qb_chunks WHERE doc_id = :did"), {"did": doc_id})
+                for idx, ch in enumerate(chunks):
+                    vec_str = (
+                        "[" + ",".join(f"{float(v):.6f}" for v in embeddings[idx]) + "]"
+                        if embeddings and idx < len(embeddings)
+                        else None
+                    )
+                    if vec_str is not None:
+                        conn.execute(
+                            text(
+                                """
+                                INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content, embedding)
+                                VALUES (:cid, :did, :pg, :cidx, :txt, CAST(:vec AS vector))
+                                """
+                            ),
+                            {
+                                "cid": cid,
+                                "did": doc_id,
+                                "pg": int(ch.get("page_number") or 1),
+                                "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
+                                "txt": str(ch.get("content") or ""),
+                                "vec": vec_str,
+                            },
+                        )
+                    else:
+                        conn.execute(
+                            text(
+                                """
+                                INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content)
+                                VALUES (:cid, :did, :pg, :cidx, :txt)
+                                """
+                            ),
+                            {
+                                "cid": cid,
+                                "did": doc_id,
+                                "pg": int(ch.get("page_number") or 1),
+                                "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
+                                "txt": str(ch.get("content") or ""),
+                            },
+                        )
+            return {
+                "filename": clean_name,
+                "file_type": file_type,
+                "file_size_bytes": int(file_size_bytes),
+                "chunk_count": len(chunks),
+                "row_count": row_count,
+                "ocr_pages": int(ocr_pages),
+                "category": category,
+                "uploaded_at": now_iso,
+                "storage": "app_db",
+                "action": "stored_forever",
+            }
+        finally:
+            engine.dispose()
+
+    with _MEM_LOCK:
+        _MEM_DOCS[(cid, uid, clean_name)] = {
+            "filename": clean_name,
+            "file_type": file_type,
+            "file_size_bytes": int(file_size_bytes),
+            "chunk_count": len(chunks),
+            "row_count": row_count,
+            "ocr_pages": int(ocr_pages),
+            "category": category,
+            "uploaded_at": now_iso,
+            "chunks": chunks,
+        }
+    return {
+        "filename": clean_name,
+        "file_type": file_type,
+        "file_size_bytes": int(file_size_bytes),
+        "chunk_count": len(chunks),
+        "row_count": row_count,
+        "ocr_pages": int(ocr_pages),
+        "category": category,
+        "uploaded_at": now_iso,
+        "storage": "app_db",
+        "action": "stored_forever",
+    }
+
+
+def list_permanent_user_docs(app_db_uri: str, company_id: str, user_id: str) -> list[dict[str, Any]]:
+    cid = (company_id or "default").strip() or "default"
+    uid = str(user_id or "anonymous")
+    if app_db_uri:
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
+                if not exists:
+                    return []
+                _ensure_permanent_docs_schema(conn)
+                rows = conn.execute(
+                    text(
+                        """
+                        SELECT d.filename,
+                               d.file_type,
+                               d.category,
+                               COALESCE(d.file_size_bytes, 0),
+                               d.row_count,
+                               COALESCE(d.ocr_pages, 0),
+                               d.updated_at,
+                               COUNT(c.id) AS chunk_count
+                        FROM qb_documents d
+                        LEFT JOIN qb_chunks c ON c.doc_id = d.id
+                        WHERE d.company_id = :cid AND d.user_id = :uid
+                        GROUP BY d.id, d.filename, d.file_type, d.category, d.file_size_bytes, d.row_count, d.ocr_pages, d.updated_at
+                        ORDER BY d.updated_at DESC
+                        """
+                    ),
+                    {"cid": cid, "uid": uid},
+                ).fetchall()
+                return [
+                    {
+                        "filename": r[0],
+                        "file_type": r[1],
+                        "category": r[2],
+                        "file_size_bytes": int(r[3] or 0),
+                        "row_count": int(r[4]) if r[4] is not None else None,
+                        "ocr_pages": int(r[5] or 0),
+                        "uploaded_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
+                        "chunk_count": int(r[7] or 0),
+                        "storage": "app_db",
+                    }
+                    for r in rows
+                ]
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+
+    with _MEM_LOCK:
+        return [
+            {
+                "filename": d["filename"],
+                "file_type": d["file_type"],
+                "category": d["category"],
+                "file_size_bytes": d["file_size_bytes"],
+                "row_count": d["row_count"],
+                "ocr_pages": d["ocr_pages"],
+                "uploaded_at": d["uploaded_at"],
+                "chunk_count": d["chunk_count"],
+                "storage": "app_db",
+            }
+            for (c, u, _), d in _MEM_DOCS.items()
+            if c == cid and u == uid
+        ]
+
+
+def delete_permanent_user_doc(app_db_uri: str, company_id: str, user_id: str, filename: str) -> bool:
+    cid = (company_id or "default").strip() or "default"
+    uid = str(user_id or "anonymous")
+    if app_db_uri:
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                deleted = conn.execute(
+                    text(
+                        "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = :fn RETURNING id"
+                    ),
+                    {"cid": cid, "uid": uid, "fn": filename},
+                ).scalar()
+                if deleted:
+                    return True
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+
+    with _MEM_LOCK:
+        return _MEM_DOCS.pop((cid, uid, filename), None) is not None
+
+
+def search_permanent_user_docs(
+    app_db_uri: str,
+    company_id: str,
+    user_id: str,
+    query: str,
+    filenames: list[str] | None = None,
+    top_k: int = 6,
+) -> list[dict[str, Any]]:
+    """Retrieve matching chunks from user's permanently stored docs (with vector + lexical ranking)."""
+    cid = (company_id or "default").strip() or "default"
+    uid = str(user_id or "anonymous")
+    clean_files = [f.strip() for f in (filenames or []) if (f or "").strip()]
+    candidates: list[dict[str, Any]] = []
+
+    if app_db_uri:
+        q_vec_str: str | None = None
+        try:
+            from backend.rag.embedder import embed_query
+
+            q_vec = embed_query(query)
+            q_vec_str = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
+        except Exception:
+            q_vec_str = None
+
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
+                if not exists:
+                    return []
+                _ensure_permanent_docs_schema(conn)
+                if clean_files:
+                    sql = """
+                        SELECT d.filename, c.page_number, c.chunk_index, c.content,
+                               CASE WHEN c.embedding IS NOT NULL AND CAST(:qvec AS TEXT) IS NOT NULL
+                                    THEN 1.0 - (c.embedding <=> CAST(:qvec AS vector))
+                                    ELSE 0.0 END AS sim
+                        FROM qb_chunks c
+                        JOIN qb_documents d ON d.id = c.doc_id
+                        WHERE d.company_id = :cid AND d.user_id = :uid AND d.filename = ANY(:fns)
+                        ORDER BY sim DESC, c.id ASC
+                        LIMIT 40
+                    """
+                    rows = conn.execute(text(sql), {"cid": cid, "uid": uid, "fns": clean_files, "qvec": q_vec_str}).fetchall()
+                else:
+                    sql = """
+                        SELECT d.filename, c.page_number, c.chunk_index, c.content,
+                               CASE WHEN c.embedding IS NOT NULL AND CAST(:qvec AS TEXT) IS NOT NULL
+                                    THEN 1.0 - (c.embedding <=> CAST(:qvec AS vector))
+                                    ELSE 0.0 END AS sim
+                        FROM qb_chunks c
+                        JOIN qb_documents d ON d.id = c.doc_id
+                        WHERE d.company_id = :cid AND d.user_id = :uid
+                        ORDER BY sim DESC, c.id ASC
+                        LIMIT 40
+                    """
+                    rows = conn.execute(text(sql), {"cid": cid, "uid": uid, "qvec": q_vec_str}).fetchall()
+
+                for r in rows:
+                    candidates.append(
+                        {
+                            "filename": r[0],
+                            "page_number": int(r[1] or 1),
+                            "chunk_index": int(r[2] or 0),
+                            "content": r[3],
+                            "vec_sim": float(r[4] or 0.0),
+                        }
+                    )
+        except Exception:
+            candidates = []
+        finally:
+            engine.dispose()
+    else:
+        with _MEM_LOCK:
+            for (c, u, fn), doc in _MEM_DOCS.items():
+                if c != cid or u != uid:
+                    continue
+                if clean_files and fn not in clean_files:
+                    continue
+                for ch in doc.get("chunks") or []:
+                    candidates.append({**ch, "vec_sim": 0.0})
+
+    if not candidates:
+        return []
+
+    q_tokens = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
+    scored: list[tuple[float, int, dict[str, Any]]] = []
+    for idx, ch in enumerate(candidates):
+        c_tokens = set(re.findall(r"[a-z0-9]+", str(ch.get("content") or "").lower()))
+        lex = float(len(q_tokens & c_tokens)) / max(1, len(q_tokens)) if q_tokens else 0.0
+        combined = float(ch.get("vec_sim") or 0.0) * 0.7 + lex * 0.3
+        scored.append((combined, -idx, {**ch, "rrf_score": round(combined, 4)}))
+
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in scored[:top_k]]

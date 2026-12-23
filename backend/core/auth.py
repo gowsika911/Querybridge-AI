@@ -50,6 +50,7 @@ def create_access_token(
     email: str,
     role: str = "admin",
     company_id: str = "default",
+    name: str = "",
 ) -> str:
     """Issue a signed HS256 JWT access token."""
     now = dt.datetime.now(dt.timezone.utc)
@@ -57,6 +58,7 @@ def create_access_token(
     payload = {
         "sub": user_id,
         "email": email,
+        "name": name,
         "role": role,
         "company_id": company_id,
         "iat": int(now.timestamp()),
@@ -102,12 +104,16 @@ def _ensure_users_table(conn: Any) -> None:
                 id TEXT PRIMARY KEY,
                 email TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
+                full_name TEXT NOT NULL DEFAULT '',
                 role TEXT NOT NULL DEFAULT 'admin',
                 company_id TEXT NOT NULL DEFAULT 'default',
                 created_at TIMESTAMP DEFAULT NOW()
             );
             """
         )
+    )
+    conn.execute(
+        text("ALTER TABLE qb_users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '';")
     )
 
 
@@ -117,12 +123,14 @@ def register_user(
     company_id: str = "default",
     role: str = "viewer",
     db_uri: Optional[str] = None,
+    name: Optional[str] = None,
 ) -> dict[str, Any]:
     """Register a user storing ONLY the Argon2id hash (never plaintext password)."""
     clean_email = (email or "").strip().lower()
     if "@" not in clean_email or len(clean_email) < 5:
         raise ValueError("A valid email address is required.")
 
+    clean_name = (name or "").strip()
     pw_hash = hash_password(password)
     user_id = str(uuid.uuid4())
     clean_company = (company_id or "default").strip() or "default"
@@ -150,14 +158,15 @@ def register_user(
                 conn.execute(
                     text(
                         """
-                        INSERT INTO qb_users (id, email, password_hash, role, company_id)
-                        VALUES (:id, :email, :password_hash, :role, :company_id)
+                        INSERT INTO qb_users (id, email, password_hash, full_name, role, company_id)
+                        VALUES (:id, :email, :password_hash, :full_name, :role, :company_id)
                         """
                     ),
                     {
                         "id": user_id,
                         "email": clean_email,
                         "password_hash": pw_hash,
+                        "full_name": clean_name,
                         "role": clean_role,
                         "company_id": clean_company,
                     },
@@ -172,17 +181,19 @@ def register_user(
                 "id": user_id,
                 "email": clean_email,
                 "password_hash": pw_hash,
+                "name": clean_name,
                 "role": clean_role,
                 "company_id": clean_company,
             }
 
-    token = create_access_token(user_id, clean_email, clean_role, clean_company)
+    token = create_access_token(user_id, clean_email, clean_role, clean_company, name=clean_name)
     return {
         "access_token": token,
         "token_type": "bearer",
         "user": {
             "id": user_id,
             "email": clean_email,
+            "name": clean_name,
             "role": clean_role,
             "company_id": clean_company,
         },
@@ -204,14 +215,17 @@ def authenticate_user(
     if sa_uri:
         engine = create_engine(sa_uri, poolclass=NullPool, connect_args={"connect_timeout": 10})
         try:
-            with engine.connect() as conn:
+            with engine.begin() as conn:
                 exists = conn.execute(
                     text("SELECT to_regclass('public.qb_users') IS NOT NULL")
                 ).scalar()
                 if exists:
+                    conn.execute(
+                        text("ALTER TABLE qb_users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '';")
+                    )
                     row = conn.execute(
                         text(
-                            "SELECT id, email, password_hash, role, company_id "
+                            "SELECT id, email, password_hash, role, company_id, COALESCE(full_name, '') "
                             "FROM qb_users WHERE email = :email"
                         ),
                         {"email": clean_email},
@@ -223,6 +237,7 @@ def authenticate_user(
                             "password_hash": row[2],
                             "role": row[3],
                             "company_id": row[4],
+                            "name": row[5] or "",
                         }
         finally:
             engine.dispose()
@@ -233,11 +248,13 @@ def authenticate_user(
     if not user_row or not verify_password(password, user_row["password_hash"]):
         raise PermissionError("Invalid email or password.")
 
+    user_name = str(user_row.get("name") or "")
     token = create_access_token(
         user_row["id"],
         user_row["email"],
         user_row["role"],
         user_row["company_id"],
+        name=user_name,
     )
     return {
         "access_token": token,
@@ -245,6 +262,7 @@ def authenticate_user(
         "user": {
             "id": user_row["id"],
             "email": user_row["email"],
+            "name": user_name,
             "role": user_row["role"],
             "company_id": user_row["company_id"],
         },

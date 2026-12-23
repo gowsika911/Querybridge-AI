@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   Database,
+  Download,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   LogOut,
@@ -11,8 +13,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Trash2,
-  Upload,
   Users,
   Lock,
   X,
@@ -38,37 +40,34 @@ export default function WorkspaceShell({ children }) {
     threads,
     activeThreadId,
     userEmail,
+    userName,
     artifacts,
-    documents,
-    uploadingFile,
     workspaceError,
     clearWorkspaceError,
     filesDrawerOpen,
     setFilesDrawerOpen,
     startNewChat,
     openThread,
-    uploadFile,
+    downloadArtifact,
     deleteThread,
-    removeDocument,
     removeArtifact,
     signOut,
   } = useWorkspace()
 
-  const drawerFileRef = useRef(null)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [artifactSearch, setArtifactSearch] = useState('')
 
-  function handleDrawerUploadTrigger() {
-    drawerFileRef.current?.click()
-  }
-
-  async function handleDrawerFileSelect(e) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    await uploadFile(file, 'confidential')
-  }
+  const filteredArtifacts = useMemo(() => {
+    const q = artifactSearch.trim().toLowerCase()
+    if (!q) return artifacts
+    return artifacts.filter(
+      (a) =>
+        String(a.name || '').toLowerCase().includes(q) ||
+        String(a.note || '').toLowerCase().includes(q)
+    )
+  }, [artifacts, artifactSearch])
 
   function handleNewChat() {
     startNewChat()
@@ -88,7 +87,7 @@ export default function WorkspaceShell({ children }) {
     navigate('/login?mode=login')
   }
 
-  const avatarLetter = (userEmail || 'G').charAt(0).toUpperCase()
+  const avatarLetter = (userName || userEmail || 'G').charAt(0).toUpperCase()
   const baseProviderLabel =
     provider === 'groq' || provider === 'llama'
       ? 'Groq'
@@ -213,7 +212,7 @@ export default function WorkspaceShell({ children }) {
             <span className="ws-avatar-ring">{avatarLetter}</span>
             {!collapsed && (
               <div className="ws-sb-account-meta">
-                <span className="ws-sb-account-email">{userEmail}</span>
+                <span className="ws-sb-account-email">{userName || userEmail}</span>
                 <span className={`ws-sb-account-state ${connected ? 'ok' : ''}`}>
                   {connected ? 'Connected' : 'Setup required'}
                 </span>
@@ -267,22 +266,14 @@ export default function WorkspaceShell({ children }) {
           className="ws-drawer-bg"
           role="dialog"
           aria-modal="true"
-          aria-label="Files and Output Folders"
+          aria-label="Generated Files"
           onClick={() => setFilesDrawerOpen(false)}
         >
           <aside className="ws-drawer" onClick={(e) => e.stopPropagation()}>
-            <input
-              ref={drawerFileRef}
-              type="file"
-              style={{ display: 'none' }}
-              accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
-              onChange={handleDrawerFileSelect}
-            />
-
             <div className="ws-drawer-head">
               <div>
-                <h3>Files &amp; Output Folders</h3>
-                <p>Uploaded docs and saved reports inside your private workspace.</p>
+                <h3>Generated Files</h3>
+                <p>PDF and Excel files generated from your chat answers.</p>
               </div>
               <button
                 type="button"
@@ -294,24 +285,14 @@ export default function WorkspaceShell({ children }) {
               </button>
             </div>
 
-            <div className="ws-drawer-upload">
-              <div>
-                <strong>Upload PDF, Word, Excel, CSV or Image</strong>
-                <span>
-                  {hasSupabase
-                    ? 'Stored in your connected database for SQL & document queries.'
-                    : 'Parsed strictly in session RAM — wiped when you sign out.'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="ws-drawer-upload-btn"
-                disabled={uploadingFile}
-                onClick={handleDrawerUploadTrigger}
-              >
-                <Upload size={13} />
-                <span>{uploadingFile ? 'Uploading...' : 'Upload'}</span>
-              </button>
+            <div className="ws-drawer-search">
+              <Search size={14} />
+              <input
+                type="search"
+                placeholder="Search generated PDF or Excel files..."
+                value={artifactSearch}
+                onChange={(e) => setArtifactSearch(e.target.value)}
+              />
             </div>
 
             {workspaceError && (
@@ -329,76 +310,66 @@ export default function WorkspaceShell({ children }) {
 
             <div className="ws-drawer-scroll">
               <div className="ws-drawer-sec">
-                <FileText size={14} color="#6929c4" />
-                <span>Indexed Knowledge Files ({documents.length})</span>
-              </div>
-              <div className="ws-drawer-list">
-                {documents.length ? (
-                  documents.map((doc) => (
-                    <div key={doc.name} className="ws-drawer-row">
-                      <div className="ws-drawer-row-main">
-                        <strong>{doc.name}</strong>
-                        <span>
-                          {doc.scope} · {doc.parser}
-                        </span>
-                      </div>
-                      <div className="ws-drawer-row-actions">
-                        <span className="ws-drawer-badge">{doc.status}</span>
-                        <button
-                          type="button"
-                          className="ws-drawer-del"
-                          aria-label={`Remove ${doc.name}`}
-                          title="Remove file"
-                          onClick={() => removeDocument(doc.name)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="ws-drawer-empty">No indexed files in workspace yet.</div>
-                )}
-              </div>
-
-              <div className="ws-drawer-sec">
                 <FolderOpen size={14} color="#6929c4" />
-                <span>Saved Output Folders ({artifacts.length})</span>
+                <span>Generated Exports ({filteredArtifacts.length})</span>
               </div>
               <div className="ws-drawer-list">
-                {artifacts.length ? (
-                  artifacts.map((art) => (
-                    <div key={art.id} className="ws-drawer-row">
-                      <div className="ws-drawer-row-main">
-                        <strong>{art.name}</strong>
-                        <span>{art.note}</span>
+                {filteredArtifacts.length ? (
+                  filteredArtifacts.map((art) => {
+                    const isExcel = String(art.name || '').toLowerCase().endsWith('.xlsx')
+                    return (
+                      <div key={art.id} className="ws-drawer-row">
+                        <div className="ws-drawer-row-main ws-drawer-art-main">
+                          <span className={`ws-art-ico ${isExcel ? 'xlsx' : 'pdf'}`}>
+                            {isExcel ? <FileSpreadsheet size={14} /> : <FileText size={14} />}
+                          </span>
+                          <div className="ws-drawer-art-text">
+                            <strong>{art.name}</strong>
+                            <span>{art.note}</span>
+                          </div>
+                        </div>
+                        <div className="ws-drawer-row-actions">
+                          <button
+                            type="button"
+                            className="ws-drawer-open"
+                            title="Download file"
+                            onClick={() => downloadArtifact(art)}
+                          >
+                            <Download size={12} />
+                            <span>Download</span>
+                          </button>
+                          {art.threadId && (
+                            <button
+                              type="button"
+                              className="ws-drawer-open"
+                              title="Open source chat"
+                              onClick={() => {
+                                setFilesDrawerOpen(false)
+                                handleOpenThread(art.threadId)
+                              }}
+                            >
+                              <ArrowRight size={12} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ws-drawer-del"
+                            aria-label={`Remove ${art.name}`}
+                            title="Delete generated file"
+                            onClick={() => removeArtifact(art.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="ws-drawer-row-actions">
-                        <button
-                          type="button"
-                          className="ws-drawer-open"
-                          onClick={() => {
-                            setFilesDrawerOpen(false)
-                            handleOpenThread(art.threadId)
-                          }}
-                        >
-                          <span>Open</span>
-                          <ArrowRight size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="ws-drawer-del"
-                          aria-label={`Remove ${art.name}`}
-                          title="Remove export"
-                          onClick={() => removeArtifact(art.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    )
+                  })
                 ) : (
-                  <div className="ws-drawer-empty">No saved exports yet.</div>
+                  <div className="ws-drawer-empty">
+                    {artifactSearch.trim()
+                      ? `No generated files matching "${artifactSearch.trim()}".`
+                      : 'No generated PDF or Excel files yet. Click Save PDF or Save Excel on any chat reply.'}
+                  </div>
                 )}
               </div>
             </div>

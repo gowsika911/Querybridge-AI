@@ -1,18 +1,24 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowUp,
   Check,
   ChevronRight,
+  Clock,
+  CloudUpload,
   Copy,
-  Database,
   FileSpreadsheet,
   FileText,
-  FolderOpen,
+  Folder,
+  Info,
+  Mic,
+  MicOff,
   Paperclip,
   Plus,
+  Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react'
 import WorkspaceShell from '../components/WorkspaceShell'
@@ -26,28 +32,71 @@ const STARTERS = [
   { label: 'Top records', q: 'List top 10 rows from the main table' },
 ]
 
+function getFileTypeBadge(name, explicitType = '') {
+  const ext = (explicitType || String(name || '').split('.').pop() || '').toLowerCase()
+  if (ext === 'pdf') return { cls: 'pdf', label: 'PDF' }
+  if (ext === 'xlsx' || ext === 'xls') return { cls: 'xlsx', label: 'X' }
+  if (ext === 'csv') return { cls: 'csv', label: 'CSV' }
+  if (ext === 'docx' || ext === 'doc') return { cls: 'docx', label: 'W' }
+  if (['png', 'jpg', 'jpeg'].includes(ext)) return { cls: 'img', label: 'IMG' }
+  return { cls: 'doc', label: 'DOC' }
+}
+
+function buildMarkdownTableFromMsg(msg) {
+  if (!msg?.columns?.length || !msg?.rows?.length) return msg?.text || ''
+  const head = `| ${msg.columns.join(' | ')} |`
+  const sep = `| ${msg.columns.map(() => '---').join(' | ')} |`
+  const body = msg.rows.map((r) => `| ${r.join(' | ')} |`).join('\n')
+  return `${head}\n${sep}\n${body}`
+}
+
 export default function ChatPage() {
   const navigate = useNavigate()
   const fileInputRef = useRef(null)
+  const recognitionRef = useRef(null)
+  const voiceBaseRef = useRef('')
+
   const {
     connected,
+    provider,
+    llmModel,
+    setLlmModel,
+    availableModels,
     documents,
+    attachedFiles,
     uploadingFile,
     messages,
     userEmail,
+    userName,
     workspaceError,
+    setWorkspaceError,
     clearWorkspaceError,
     setFilesDrawerOpen,
     sendQuestion,
     uploadFile,
+    attachFileFromHistory,
+    detachFile,
     removeDocument,
     saveArtifact,
   } = useWorkspace()
 
   const [input, setInput] = useState('')
-  const [plusOpen, setPlusOpen] = useState(false)
+  const [uploadedModalOpen, setUploadedModalOpen] = useState(false)
+  const [fileSearch, setFileSearch] = useState('')
   const [copiedKey, setCopiedKey] = useState('')
   const [dragOver, setDragOver] = useState(false)
+  const [modalDragOver, setModalDragOver] = useState(false)
+  const [isListening, setIsListening] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop()
+      } catch {
+        // ignore stop errors on unmount
+      }
+    }
+  }, [])
 
   async function handleCopyText(key, text) {
     try {
@@ -61,15 +110,52 @@ export default function ChatPage() {
     }
   }
 
-  const rawName = (userEmail || 'there').split('@')[0]
-  const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1)
+  const rawEmailPrefix = (userEmail || 'there').split('@')[0]
+  const fallbackName = rawEmailPrefix.charAt(0).toUpperCase() + rawEmailPrefix.slice(1)
+  const displayName = (userName || '').trim() || fallbackName
   const isLocked = !connected
+
+  const activeProviderName =
+    provider === 'groq' || provider === 'llama'
+      ? 'Groq'
+      : provider === 'openai'
+        ? 'OpenAI'
+        : provider === 'ollama'
+          ? 'Ollama'
+          : 'Gemini'
+
+  const activeModelDisplay =
+    llmModel ||
+    (provider === 'groq' || provider === 'llama'
+      ? 'llama-3.3-70b-versatile'
+      : provider === 'openai'
+        ? 'gpt-4o-mini'
+        : 'gemini-3.5-flash-lite')
+
+  const uploadedDocsOnly = useMemo(
+    () => documents.filter((d) => d.status !== 'Table'),
+    [documents]
+  )
+
+  const filteredUploadedDocs = useMemo(() => {
+    const q = fileSearch.trim().toLowerCase()
+    if (!q) return uploadedDocsOnly
+    return uploadedDocsOnly.filter((d) => d.name.toLowerCase().includes(q))
+  }, [uploadedDocsOnly, fileSearch])
 
   async function submitPrompt() {
     if (!input.trim() || isLocked) return
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop()
+      } catch {
+        // ignore
+      }
+      setIsListening(false)
+    }
     const q = input.trim()
     setInput('')
-    setPlusOpen(false)
+    setUploadedModalOpen(false)
     await sendQuestion(q)
   }
 
@@ -85,8 +171,59 @@ export default function ChatPage() {
     }
   }
 
+  function handleVoiceToggle() {
+    if (isLocked) return
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRec) {
+      setWorkspaceError('Voice input is not supported in this browser. Try Chrome or Edge.')
+      return
+    }
+
+    if (isListening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop()
+      } catch {
+        // ignore
+      }
+      setIsListening(false)
+      return
+    }
+
+    try {
+      const rec = new SpeechRec()
+      rec.continuous = true
+      rec.interimResults = true
+      rec.lang = 'en-IN'
+      voiceBaseRef.current = input.trim()
+
+      rec.onresult = (event) => {
+        let transcript = ''
+        for (let i = 0; i < event.results.length; i += 1) {
+          transcript += event.results[i][0].transcript
+        }
+        const prefix = voiceBaseRef.current ? `${voiceBaseRef.current} ` : ''
+        setInput(`${prefix}${transcript.trimStart()}`)
+      }
+      rec.onerror = (ev) => {
+        setIsListening(false)
+        if (ev?.error && ev.error !== 'aborted' && ev.error !== 'no-speech') {
+          setWorkspaceError(`Voice capture error: ${ev.error}`)
+        }
+      }
+      rec.onend = () => {
+        setIsListening(false)
+      }
+
+      recognitionRef.current = rec
+      rec.start()
+      setIsListening(true)
+    } catch {
+      setIsListening(false)
+      setWorkspaceError('Could not start microphone voice capture.')
+    }
+  }
+
   function handleTriggerUpload() {
-    setPlusOpen(false)
     fileInputRef.current?.click()
   }
 
@@ -137,75 +274,27 @@ export default function ChatPage() {
     e.target.value = ''
     if (!file) return
     await uploadFile(file, 'confidential')
-    setPlusOpen(false)
+  }
+
+  async function handleExportAnswer(msg, idx, kind) {
+    const ts = new Date().toISOString().slice(0, 10)
+    if (kind === 'excel') {
+      const fname = `Query_Export_${idx + 1}_${ts}.xlsx`
+      const content = buildMarkdownTableFromMsg(msg)
+      await saveArtifact(
+        fname,
+        content,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      )
+    } else {
+      const fname = `Query_Report_${idx + 1}_${ts}.pdf`
+      await saveArtifact(fname, msg.text || '', 'application/pdf')
+    }
+    setFilesDrawerOpen(true)
   }
 
   const composerNode = (
     <div className="chat-composer-anchor">
-      {plusOpen && (
-        <div className="chat-plus-popover" role="menu">
-          <div className="chat-plus-sec">Add Data &amp; Context</div>
-          <button
-            type="button"
-            className="chat-plus-item"
-            onClick={handleTriggerUpload}
-          >
-            <span className="chat-plus-ico">
-              <FileText size={15} />
-            </span>
-            <div>
-              <strong>Upload PDF or Scanned Document</strong>
-              <span>Extract text &amp; cite pages in chat</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            className="chat-plus-item"
-            onClick={handleTriggerUpload}
-          >
-            <span className="chat-plus-ico">
-              <FileSpreadsheet size={15} />
-            </span>
-            <div>
-              <strong>Upload Excel / CSV Sheet</strong>
-              <span>Query spreadsheet columns with SQL</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            className="chat-plus-item"
-            onClick={() => {
-              setPlusOpen(false)
-              navigate('/setup')
-            }}
-          >
-            <span className="chat-plus-ico">
-              <Database size={15} />
-            </span>
-            <div>
-              <strong>Connect or Switch Database</strong>
-              <span>Read-only Postgres &amp; uploaded documents</span>
-            </div>
-          </button>
-          <button
-            type="button"
-            className="chat-plus-item"
-            onClick={() => {
-              setPlusOpen(false)
-              setFilesDrawerOpen(true)
-            }}
-          >
-            <span className="chat-plus-ico">
-              <ShieldCheck size={15} />
-            </span>
-            <div>
-              <strong>Files &amp; Output Folders</strong>
-              <span>Browse indexed files and exports</span>
-            </div>
-          </button>
-        </div>
-      )}
-
       <form
         className={`chat-composer-box ${dragOver ? 'drag-over' : ''}`}
         onSubmit={handleSubmit}
@@ -216,9 +305,9 @@ export default function ChatPage() {
         onDragLeave={() => setDragOver(false)}
         onDrop={handleComposerDrop}
       >
-        {(documents.length > 0 || uploadingFile) && (
+        {(attachedFiles.length > 0 || uploadingFile) && (
           <div className="chat-attached-strip" aria-label="Attached documents">
-            {documents.map((doc) => (
+            {attachedFiles.map((doc) => (
               <span key={doc.name} className="chat-attached-chip">
                 <FileText size={12} />
                 <span className="chat-attached-name">{doc.name}</span>
@@ -226,15 +315,15 @@ export default function ChatPage() {
                 <button
                   type="button"
                   className="chat-attached-remove"
-                  aria-label={`Remove ${doc.name}`}
-                  onClick={() => removeDocument(doc.name)}
+                  aria-label={`Detach ${doc.name}`}
+                  onClick={() => detachFile(doc.name)}
                 >
                   <X size={11} />
                 </button>
               </span>
             ))}
             {uploadingFile && (
-              <span className="chat-attached-chip uploading">Attaching document...</span>
+              <span className="chat-attached-chip uploading">Uploading &amp; storing file...</span>
             )}
           </div>
         )}
@@ -250,7 +339,9 @@ export default function ChatPage() {
           placeholder={
             isLocked
               ? 'Setup required in Workspace Setup before chatting...'
-              : 'Ask a question, or press Ctrl+V to attach a document or image...'
+              : isListening
+                ? 'Listening... speak your question clearly...'
+                : 'Ask a question, use voice mic, or press Ctrl+V to attach a file...'
           }
         />
 
@@ -258,12 +349,13 @@ export default function ChatPage() {
           <div className="chat-toolbar-left">
             <button
               type="button"
-              className={`chat-plus-btn ${plusOpen ? 'open' : ''}`}
-              onClick={() => setPlusOpen((v) => !v)}
-              aria-label="Upload and chat options"
+              className={`chat-plus-btn ${uploadedModalOpen ? 'open' : ''}`}
+              onClick={() => setUploadedModalOpen(true)}
+              aria-label="My Uploaded Files"
+              title="My Uploaded Files"
               disabled={isLocked}
             >
-              {plusOpen ? <X size={16} /> : <Plus size={16} />}
+              <Plus size={16} />
             </button>
             <button
               type="button"
@@ -274,13 +366,47 @@ export default function ChatPage() {
               <Paperclip size={13} />
               <span>Attach</span>
             </button>
+            <button
+              type="button"
+              className={`chat-voice-btn ${isListening ? 'listening' : ''}`}
+              onClick={handleVoiceToggle}
+              disabled={isLocked}
+              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+              title={isListening ? 'Stop voice message' : 'Voice message'}
+            >
+              {isListening ? <MicOff size={14} /> : <Mic size={14} />}
+              <span>{isListening ? 'Stop' : 'Voice'}</span>
+            </button>
           </div>
 
           <div className="chat-toolbar-right">
-            <span className="chat-guard-note">
-              <span className="chat-guard-dot" aria-hidden="true" />
-              Read-Only · PII Masked
-            </span>
+            {availableModels.length > 0 ? (
+              <select
+                className="chat-model-select"
+                aria-label="Selected AI Model"
+                value={llmModel || availableModels[0]?.id || ''}
+                onChange={(e) => setLlmModel(e.target.value)}
+                disabled={isLocked}
+              >
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {activeProviderName} · {m.id}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <button
+                type="button"
+                className="chat-model-pill"
+                onClick={() => navigate('/setup')}
+                title="Change AI Provider or Model"
+              >
+                <Sparkles size={11} />
+                <span>
+                  {activeProviderName} · {activeModelDisplay}
+                </span>
+              </button>
+            )}
             <button
               type="submit"
               className="chat-send-btn"
@@ -308,7 +434,7 @@ export default function ChatPage() {
       {workspaceError && (
         <div className="chat-gate-banner" role="alert">
           <span>
-            <strong>Upload / Workspace Error:</strong> {workspaceError}
+            <strong>Workspace Notice:</strong> {workspaceError}
           </span>
           <button type="button" onClick={clearWorkspaceError}>
             Dismiss
@@ -380,9 +506,9 @@ export default function ChatPage() {
                               ? 'READ-ONLY SQL'
                               : m.route === 'HYBRID'
                                 ? 'SQL + DOCS'
-                                : m.route || 'SQL + DOCS'}
+                                : m.route || 'AI ANSWER'}
                         </span>
-                        <span>{m.cite || 'Read-Only Verified'}</span>
+                        <span>{m.cite || 'Verified'}</span>
                       </div>
                     </div>
 
@@ -472,13 +598,18 @@ export default function ChatPage() {
                       <button
                         type="button"
                         className="chat-save-btn"
-                        onClick={() => {
-                          saveArtifact(`Query_Report_${idx + 1}.pdf`)
-                          setFilesDrawerOpen(true)
-                        }}
+                        onClick={() => handleExportAnswer(m, idx, 'pdf')}
                       >
-                        <FolderOpen size={13} />
-                        <span>Save to Output Folder</span>
+                        <FileText size={13} />
+                        <span>Save PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-save-btn"
+                        onClick={() => handleExportAnswer(m, idx, 'excel')}
+                      >
+                        <FileSpreadsheet size={13} />
+                        <span>Save Excel</span>
                       </button>
                     </div>
                   </article>
@@ -489,6 +620,156 @@ export default function ChatPage() {
 
           <div className="chat-composer-shell">{composerNode}</div>
         </>
+      )}
+
+      {uploadedModalOpen && (
+        <div
+          className="qb-files-modal-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="My Uploaded Files"
+          onClick={() => setUploadedModalOpen(false)}
+        >
+          <div className="qb-files-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="qb-files-modal-head">
+              <div className="qb-files-title-wrap">
+                <span className="qb-files-folder-ico">
+                  <Folder size={18} />
+                </span>
+                <div>
+                  <h2>My Uploaded Files</h2>
+                  <p>Access and manage your previously uploaded files</p>
+                </div>
+              </div>
+
+              <div className="qb-files-head-right">
+                <span className="qb-perm-badge">
+                  <ShieldCheck size={13} />
+                  <span>Permanent Storage</span>
+                </span>
+                <button
+                  type="button"
+                  className="qb-files-close"
+                  aria-label="Close uploaded files"
+                  onClick={() => setUploadedModalOpen(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`qb-upload-dropzone ${modalDragOver ? 'drag-over' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setModalDragOver(true)
+              }}
+              onDragLeave={() => setModalDragOver(false)}
+              onDrop={async (e) => {
+                e.preventDefault()
+                setModalDragOver(false)
+                if (e.dataTransfer?.files?.length) {
+                  await attachIncomingFiles(e.dataTransfer.files)
+                }
+              }}
+            >
+              <div className="qb-dropzone-left">
+                <span className="qb-dropzone-cloud">
+                  <CloudUpload size={20} />
+                </span>
+                <div>
+                  <strong>Upload a new file</strong>
+                  <span>PDF · Excel · CSV · DOCX · Images</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="qb-choose-file-btn"
+                disabled={uploadingFile}
+                onClick={handleTriggerUpload}
+              >
+                <Plus size={14} />
+                <span>{uploadingFile ? 'Uploading...' : 'Choose File'}</span>
+              </button>
+            </div>
+
+            <div className="qb-history-bar">
+              <div className="qb-history-title">
+                <Clock size={14} />
+                <span>Your File History ({filteredUploadedDocs.length})</span>
+              </div>
+              <div className="qb-history-search">
+                <Search size={13} />
+                <input
+                  type="search"
+                  placeholder="Search files..."
+                  value={fileSearch}
+                  onChange={(e) => setFileSearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="qb-history-list">
+              {filteredUploadedDocs.length ? (
+                filteredUploadedDocs.map((doc) => {
+                  const badge = getFileTypeBadge(doc.name, doc.fileType)
+                  const isAttached = attachedFiles.some((f) => f.name === doc.name)
+                  return (
+                    <div key={doc.name} className="qb-history-row">
+                      <div className="qb-history-row-left">
+                        <span className={`qb-ftype-badge ${badge.cls}`}>{badge.label}</span>
+                        <div className="qb-history-meta">
+                          <strong>{doc.name}</strong>
+                          <span>
+                            Uploaded on: {doc.uploadedDateLabel || 'Saved in DB'}
+                            {doc.sizeLabel ? ` · ${doc.sizeLabel}` : ` · ${doc.parser}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="qb-history-row-right">
+                        <span className="qb-stored-badge">
+                          <Check size={11} />
+                          <span>{doc.status === 'Stored Forever' ? 'Stored Forever' : doc.status}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className={`qb-row-attach-btn ${isAttached ? 'active' : ''}`}
+                          onClick={() => {
+                            attachFileFromHistory(doc)
+                            setUploadedModalOpen(false)
+                          }}
+                        >
+                          <Paperclip size={12} />
+                          <span>{isAttached ? 'Attached' : 'Attach'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="qb-row-delete-btn"
+                          onClick={() => removeDocument(doc.name)}
+                        >
+                          <Trash2 size={12} />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="qb-history-empty">
+                  {fileSearch.trim()
+                    ? `No uploaded files matching "${fileSearch.trim()}".`
+                    : 'No uploaded files yet. Choose a PDF, Excel, CSV, DOCX, or Image above to store it forever.'}
+                </div>
+              )}
+            </div>
+
+            <div className="qb-files-modal-foot">
+              <Info size={14} />
+              <span>Files will be available until you delete them.</span>
+            </div>
+          </div>
+        </div>
       )}
     </WorkspaceShell>
   )

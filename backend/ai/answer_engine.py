@@ -77,7 +77,7 @@ def answer_question(
     route = choose_route(
         question,
         has_tables=bool(schemas),
-        has_docs=bool(docs),
+        has_docs=bool(docs) or bool(session_chunks),
     )
 
     # 3. Initialize the selected LLM provider.
@@ -112,16 +112,13 @@ def answer_question(
             total_tokens += int(sql_res["tokens_used"])
 
         except Exception:
-            if route == "SQL" and docs:
+            if route == "SQL" and (docs or session_chunks):
                 route = "VECTOR"
             else:
                 raise
 
     # 5. VECTOR route or document part of HYBRID route.
-    if not target_sql_uri and not target_doc_uri and session_chunks:
-        chunks = list(session_chunks)
-        route = "VECTOR"
-    elif route in {"VECTOR", "HYBRID"} and target_doc_uri:
+    if route in {"VECTOR", "HYBRID"} and target_doc_uri and docs:
         chunks = search_documents(
             target_doc_uri,
             question,
@@ -129,6 +126,8 @@ def answer_question(
             category=category,
             doc_year=doc_year,
         )
+    elif route in {"VECTOR", "HYBRID"} and session_chunks:
+        chunks = list(session_chunks)
 
     # 6. Prepare and validate document citations.
     citations = validate_citations(chunks)

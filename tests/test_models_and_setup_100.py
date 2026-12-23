@@ -369,3 +369,86 @@ def test_session_ram_upload_list_chat_and_delete_without_db():
     assert del_res.status_code == 200
     assert del_res.json()["kind"] == "session_ram"
 
+
+def test_registered_username_permanent_app_db_files_and_pdf_excel_downloads():
+    from backend.core.workspace_store import clear_workspace_for_tests
+
+    clear_vault_for_tests()
+    clear_workspace_for_tests()
+
+    # Use in-memory fallback cleanly if APP_DB_URL is empty during isolated unit test
+    with patch("backend.core.auth._resolve_auth_db_uri", return_value=None):
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "name": "Lakshmanan T",
+                "email": "laksh_name_test@graphines.io",
+                "password": "StrongPassword!2026",
+                "company_id": "default",
+            },
+        )
+        assert reg.status_code == 200
+        assert reg.json()["user"]["name"] == "Lakshmanan T"
+        jwt_tok = reg.json()["access_token"]
+        auth_h = {"Authorization": f"Bearer {jwt_tok}"}
+
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "laksh_name_test@graphines.io", "password": "StrongPassword!2026"},
+        )
+        assert login.status_code == 200
+        assert login.json()["user"]["name"] == "Lakshmanan T"
+
+        up = client.post(
+            "/api/upload-file",
+            headers=auth_h,
+            files={"file": ("Student_Details.csv", b"student,marks\nArun,95\n", "text/csv")},
+        )
+        assert up.status_code == 200
+        assert up.json()["storage"] == "app_db"
+        assert up.json()["action"] == "stored_forever"
+
+        listed = client.get("/api/files", headers=auth_h)
+        assert listed.status_code == 200
+        assert listed.json()["documents"][0]["filename"] == "Student_Details.csv"
+
+        fake_llm = MagicMock()
+        fake_llm.generate.return_value = {"text": "Arun scored 95 [Student_Details.csv p.1].", "tokens_used": 18}
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=fake_llm):
+            chat_res = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={
+                    "question": "What marks did Arun get?",
+                    "llm_provider": "groq",
+                    "api_key": "gsk_test",
+                    "attached_filenames": ["Student_Details.csv"],
+                },
+            )
+        assert chat_res.status_code == 200
+        assert "95" in chat_res.json()["answer"]
+
+        art_pdf = client.post(
+            "/api/artifacts",
+            headers=auth_h,
+            json={"filename": "Summary.pdf", "content_text": "Arun scored 95 marks.", "mime_type": "application/pdf"},
+        )
+        assert art_pdf.status_code == 200
+        dl_pdf = client.get(f"/api/artifacts/{art_pdf.json()['id']}/download", headers=auth_h)
+        assert dl_pdf.status_code == 200
+        assert dl_pdf.content.startswith(b"%PDF")
+
+        art_xls = client.post(
+            "/api/artifacts",
+            headers=auth_h,
+            json={"filename": "Scores.xlsx", "content_text": "| student | marks |\n| --- | --- |\n| Arun | 95 |"},
+        )
+        assert art_xls.status_code == 200
+        dl_xls = client.get(f"/api/artifacts/{art_xls.json()['id']}/download", headers=auth_h)
+        assert dl_xls.status_code == 200
+        assert dl_xls.content.startswith(b"PK")
+
+        del_doc = client.delete("/api/files/Student_Details.csv", headers=auth_h)
+        assert del_doc.status_code == 200
+        assert del_doc.json()["kind"] == "app_db"
+

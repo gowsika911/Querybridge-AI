@@ -146,6 +146,7 @@ function SetupPage() {
         nextLiveDbUri: '',
         nextProvider: provider,
         nextLlmModel: selectedModel || '',
+        nextAvailableModels: models,
         nextApiKey: cleanKey,
         nextSessionToken: response.data?.session_token || '',
         backendDocs: response.data?.documents || [],

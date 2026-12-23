@@ -14,7 +14,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -47,13 +47,18 @@ from backend.core.supabase_init import init_user_supabase
 from backend.core.workspace_store import (
     append_chat_message,
     delete_chat_session,
+    delete_permanent_user_doc,
     delete_user_artifact,
     get_chat_session,
+    get_user_artifact,
+    list_permanent_user_docs,
     load_user_workspace,
     log_audit_event,
     mark_user_threads_disconnected,
     query_company_event_summary,
+    save_permanent_user_doc,
     save_user_artifact,
+    search_permanent_user_docs,
     upsert_chat_session,
 )
 
@@ -65,6 +70,7 @@ ALLOWED_EXTENSIONS = TABULAR_EXTENSIONS | DOCUMENT_EXTENSIONS
 class RegisterRequest(BaseModel):
     email: str = Field(..., description="User email address")
     password: str = Field(..., min_length=6, description="Plaintext password (hashed via Argon2id)")
+    name: Optional[str] = Field(default=None, description="Display full name / username")
     company_id: str = Field(default="default", description="Company / tenant identifier")
     
     db_uri: Optional[str] = Field(default=None, description="Optional central App DB URI")
@@ -103,6 +109,10 @@ class ChatRequest(BaseModel):
     api_key: Optional[str] = Field(default=None, description="Optional runtime LLM API key")
     category: Optional[str] = Field(default=None, description="Optional document category filter")
     doc_year: Optional[int] = Field(default=None, description="Optional document year filter")
+    attached_filenames: Optional[list[str]] = Field(
+        default=None,
+        description="Optional list of attached document filenames to prioritize in retrieval",
+    )
 
 
 class SaveArtifactRequest(BaseModel):
@@ -200,6 +210,7 @@ def auth_register(payload: RegisterRequest) -> dict[str, Any]:
             password=payload.password,
             company_id=payload.company_id,
             db_uri=payload.db_uri,
+            name=payload.name,
         )
         log_audit_event(
             settings.app_db_url,
@@ -421,6 +432,66 @@ def remove_artifact(
     return {"deleted": artifact_id}
 
 
+def _parse_markdown_or_text_rows(content_text: str) -> list[dict[str, Any]]:
+    """Extract tabular rows from Markdown pipe tables or fall back to structured lines for Excel export."""
+    lines = [ln.strip() for ln in (content_text or "").splitlines() if ln.strip()]
+    pipe_lines = [ln for ln in lines if "|" in ln]
+    if len(pipe_lines) >= 2:
+        cleaned = []
+        for ln in pipe_lines:
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            if all(set(c) <= {"-", ":", " "} for c in cells if c):
+                continue
+            cleaned.append(cells)
+        if len(cleaned) >= 2:
+            headers = [h or f"col_{i+1}" for i, h in enumerate(cleaned[0])]
+            rows_out: list[dict[str, Any]] = []
+            for r in cleaned[1:]:
+                rows_out.append({headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))})
+            if rows_out:
+                return rows_out
+    return [{"Section": f"Line {i+1}", "Content": ln} for i, ln in enumerate(lines)] or [
+        {"Section": "Report", "Content": content_text or "Empty export"}
+    ]
+
+
+@app.get("/api/artifacts/{artifact_id}/download")
+def download_artifact(
+    artifact_id: int,
+    user: dict[str, Any] = Depends(require_current_user),
+) -> Response:
+    """Render and download a saved PDF or Excel report generated from chat."""
+    art = get_user_artifact(settings.app_db_url, user["company_id"], user["sub"], artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail=f"Artifact '{artifact_id}' not found.")
+
+    fname = os.path.basename(art.get("filename") or f"report_{artifact_id}.txt")
+    lower = fname.lower()
+    content_text = str(art.get("content_text") or "")
+
+    from backend.ai.exporter import export_docx_bytes, export_excel_bytes, export_pdf_bytes
+
+    if lower.endswith(".pdf"):
+        raw = export_pdf_bytes(fname.rsplit(".", 1)[0].replace("_", " "), content_text)
+        media = "application/pdf"
+    elif lower.endswith(".xlsx"):
+        rows = _parse_markdown_or_text_rows(content_text)
+        raw = export_excel_bytes(rows, sheet_name="QueryBridgeExport")
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif lower.endswith(".docx"):
+        raw = export_docx_bytes(fname.rsplit(".", 1)[0].replace("_", " "), content_text)
+        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        raw = content_text.encode("utf-8")
+        media = "text/plain; charset=utf-8"
+
+    return Response(
+        content=raw,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 @app.get("/api/events/summary")
 def get_event_dashboard(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
     """Return company-scoped metrics & non-PII audit telemetry for EventDashboard."""
@@ -444,9 +515,9 @@ async def upload_file(
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
     if not effective_uri:
         effective_uri = (x_db_uri or "").strip()
-    if not effective_uri and not x_session_token and storage_scope.strip().lower() == "general" and settings.app_db_url:
+    if not effective_uri and not x_session_token and not user and storage_scope.strip().lower() == "general" and settings.app_db_url:
         effective_uri = settings.app_db_url
-    if not effective_uri and not x_session_token:
+    if not effective_uri and not x_session_token and not user:
         raise HTTPException(
             status_code=400,
             detail="X-Session-Token, db_uri form field, or X-DB-URI header is required.",
@@ -464,8 +535,9 @@ async def upload_file(
         )
 
     file_bytes = await file.read()
+    file_size_bytes = len(file_bytes)
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    if len(file_bytes) > max_bytes:
+    if file_size_bytes > max_bytes:
         raise HTTPException(
             status_code=413,
             detail=f"File exceeds {settings.max_upload_size_mb} MB limit.",
@@ -473,70 +545,72 @@ async def upload_file(
 
     cid = user["company_id"] if user else "default"
     uid = user["sub"] if user else "anonymous"
+
+    def _parse_chunks_in_ram() -> tuple[list[dict[str, Any]], Optional[int], int]:
+        from backend.rag.chunker import chunk_pages
+
+        if ext in TABULAR_EXTENSIONS:
+            import io
+            import pandas as pd
+
+            df = (
+                pd.read_csv(io.BytesIO(file_bytes))
+                if ext == ".csv"
+                else pd.read_excel(io.BytesIO(file_bytes))
+            )
+            preview_lines = [
+                f"Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
+                df.head(60).to_string(index=False),
+            ]
+            chunks_out = chunk_pages([{"page": 1, "text": "\n".join(preview_lines)}], filename)
+            return chunks_out, int(len(df)), 0
+
+        from backend.rag.doc_parser import parse_document
+
+        pages = parse_document(filename, file_bytes)
+        chunks_out = chunk_pages(pages, filename)
+        ocr_cnt = sum(1 for p in pages if p.get("ocr_used"))
+        return chunks_out, None, ocr_cnt
+
     try:
-        if not effective_uri and x_session_token:
+        if user and not effective_uri:
+            ram_chunks, row_cnt, ocr_pages = _parse_chunks_in_ram()
+            out = save_permanent_user_doc(
+                settings.app_db_url,
+                cid,
+                uid,
+                filename=filename,
+                file_type=ext.lstrip("."),
+                file_size_bytes=file_size_bytes,
+                chunks=ram_chunks,
+                category=category,
+                doc_year=doc_year,
+                row_count=row_cnt,
+                ocr_pages=ocr_pages,
+            )
+        elif not effective_uri and x_session_token:
             expected_cid = user["company_id"] if user else None
-            if ext in TABULAR_EXTENSIONS:
-                import io
-                import pandas as pd
-
-                df = (
-                    pd.read_csv(io.BytesIO(file_bytes))
-                    if ext == ".csv"
-                    else pd.read_excel(io.BytesIO(file_bytes))
-                )
-                preview_lines = [
-                    f"Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
-                    df.head(60).to_string(index=False),
-                ]
-                from backend.rag.chunker import chunk_pages
-
-                ram_chunks = chunk_pages(
-                    [{"page": 1, "text": "\n".join(preview_lines)}],
-                    filename,
-                )
-                save_session_doc(
-                    x_session_token,
-                    filename,
-                    ram_chunks,
-                    file_type=ext.lstrip("."),
-                    category=category,
-                    expected_company_id=expected_cid,
-                )
-                out = {
-                    "filename": filename,
-                    "file_type": ext.lstrip("."),
-                    "chunk_count": len(ram_chunks),
-                    "row_count": int(len(df)),
-                    "ocr_pages": 0,
-                    "category": category,
-                    "storage": "session_ram",
-                    "action": "indexed_in_ram",
-                }
-            else:
-                from backend.rag.chunker import chunk_pages
-                from backend.rag.doc_parser import parse_document
-
-                pages = parse_document(filename, file_bytes)
-                ram_chunks = chunk_pages(pages, filename)
-                ocr_pages = sum(1 for p in pages if p.get("ocr_used"))
-                save_session_doc(
-                    x_session_token,
-                    filename,
-                    ram_chunks,
-                    file_type=ext.lstrip("."),
-                    category=category,
-                    expected_company_id=expected_cid,
-                )
-                out = {
-                    "filename": filename,
-                    "file_type": ext.lstrip("."),
-                    "chunk_count": len(ram_chunks),
-                    "ocr_pages": ocr_pages,
-                    "category": category,
-                    "storage": "session_ram",
-                    "action": "indexed_in_ram",
-                }
+            ram_chunks, row_cnt, ocr_pages = _parse_chunks_in_ram()
+            save_session_doc(
+                x_session_token,
+                filename,
+                ram_chunks,
+                file_type=ext.lstrip("."),
+                category=category,
+                expected_company_id=expected_cid,
+            )
+            out = {
+                "filename": filename,
+                "file_type": ext.lstrip("."),
+                "file_size_bytes": file_size_bytes,
+                "chunk_count": len(ram_chunks),
+                "ocr_pages": ocr_pages,
+                "category": category,
+                "storage": "session_ram",
+                "action": "indexed_in_ram",
+            }
+            if row_cnt is not None:
+                out["row_count"] = row_cnt
         elif ext in TABULAR_EXTENSIONS:
             out = load_tabular_file(effective_uri, filename, file_bytes)
         else:
@@ -548,15 +622,31 @@ async def upload_file(
                     detail="Document RAG indexing module (backend/rag) is not installed on this branch yet.",
                 ) from exc
 
-            init_user_supabase(effective_uri)
-            out = index_document(
-                effective_uri,
-                filename,
-                ext.lstrip("."),
-                file_bytes,
-                category=category,
-                doc_year=doc_year,
-            )
+            init_info = init_user_supabase(effective_uri)
+            if init_info.get("read_only") and user:
+                ram_chunks, row_cnt, ocr_pages = _parse_chunks_in_ram()
+                out = save_permanent_user_doc(
+                    settings.app_db_url,
+                    cid,
+                    uid,
+                    filename=filename,
+                    file_type=ext.lstrip("."),
+                    file_size_bytes=file_size_bytes,
+                    chunks=ram_chunks,
+                    category=category,
+                    doc_year=doc_year,
+                    row_count=row_cnt,
+                    ocr_pages=ocr_pages,
+                )
+            else:
+                out = index_document(
+                    effective_uri,
+                    filename,
+                    ext.lstrip("."),
+                    file_bytes,
+                    category=category,
+                    doc_year=doc_year,
+                )
 
         log_audit_event(
             settings.app_db_url,
@@ -582,24 +672,38 @@ def get_files(
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """List synced documents and SQL tables currently inside the user's Supabase DB or RAM session."""
+    """List permanently stored user documents, connected DB docs/tables, or RAM session docs."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
-    if not effective_uri and x_session_token:
-        docs = list_session_docs(x_session_token, expected_company_id=user["company_id"] if user else None)
-        return {"documents": docs, "tables": []}
+    perm_docs = (
+        list_permanent_user_docs(settings.app_db_url, user["company_id"], user["sub"])
+        if user
+        else []
+    )
+
     if not effective_uri:
-        raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
+        sess_docs = (
+            list_session_docs(x_session_token, expected_company_id=user["company_id"] if user else None)
+            if x_session_token
+            else []
+        )
+        if not x_session_token and not user:
+            raise HTTPException(status_code=400, detail="X-Session-Token, X-DB-URI, or auth token is required.")
+        seen = {d["filename"] for d in perm_docs}
+        merged = perm_docs + [d for d in sess_docs if d["filename"] not in seen]
+        return {"documents": merged, "tables": []}
 
     try:
-        documents = list_documents(effective_uri)
+        db_docs = list_documents(effective_uri)
         tables = discover_schema(effective_uri, include_samples=False, use_cache=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to inspect Supabase: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Failed to inspect Database: {exc}") from exc
 
+    seen = {d["filename"] for d in perm_docs}
+    merged = perm_docs + [d for d in db_docs if d["filename"] not in seen]
     return {
-        "documents": documents,
+        "documents": merged,
         "tables": tables,
     }
 
@@ -611,8 +715,11 @@ def remove_file(
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Delete an indexed document (cascade chunks) or drop a user-uploaded SQL table."""
+    """Delete a permanently stored user document, RAM doc, or connected DB table/document."""
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, x_db_uri, None)
+    if user and delete_permanent_user_doc(settings.app_db_url, user["company_id"], user["sub"], target_name):
+        return {"deleted": target_name, "kind": "app_db"}
+
     if not effective_uri and x_session_token:
         removed = delete_session_doc(
             x_session_token,
@@ -623,7 +730,7 @@ def remove_file(
             raise HTTPException(status_code=404, detail=f"File '{target_name}' not found.")
         return {"deleted": target_name, "kind": "session_ram"}
     if not effective_uri:
-        raise HTTPException(status_code=400, detail="X-Session-Token or X-DB-URI header is required.")
+        raise HTTPException(status_code=404 if user else 400, detail=f"File '{target_name}' not found." if user else "X-Session-Token or X-DB-URI header is required.")
 
     try:
         return delete_file_or_table(effective_uri, target_name)
@@ -702,7 +809,16 @@ def chat(
             llm_model = None
 
     session_chunks: list[dict[str, Any]] = []
-    if not effective_db and not effective_live and x_session_token:
+    if user:
+        session_chunks = search_permanent_user_docs(
+            settings.app_db_url,
+            cid,
+            uid,
+            payload.question,
+            filenames=payload.attached_filenames,
+            top_k=6,
+        )
+    if not session_chunks and not effective_db and not effective_live and x_session_token:
         session_chunks = search_session_docs(
             x_session_token,
             payload.question,

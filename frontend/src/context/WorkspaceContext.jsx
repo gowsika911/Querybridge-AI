@@ -4,12 +4,38 @@ import { formatApiError } from '../utils/apiError'
 
 const WorkspaceContext = createContext(null)
 
+function formatFileSize(bytes) {
+  const b = Number(bytes || 0)
+  if (!b || b <= 0) return ''
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${Math.round(b / 1024)} KB`
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatUploadDate(iso) {
+  if (!iso) return 'Stored'
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return 'Stored'
+  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
 function mapBackendFiles(backendDocs = [], backendTables = []) {
   const mappedDocs = (backendDocs || []).map((doc) => ({
     name: doc.filename,
-    scope: doc.category === 'confidential' ? 'Confidential BYOS' : doc.category || 'General RLS',
+    fileType: String(doc.file_type || 'doc').toLowerCase(),
+    fileSizeBytes: Number(doc.file_size_bytes || 0),
+    sizeLabel: formatFileSize(doc.file_size_bytes),
+    uploadedAt: doc.uploaded_at || '',
+    uploadedDateLabel: formatUploadDate(doc.uploaded_at),
+    storage: doc.storage || 'app_db',
+    scope:
+      doc.storage === 'app_db'
+        ? 'Stored Forever'
+        : doc.category === 'confidential'
+          ? 'Confidential BYOS'
+          : doc.category || 'General RLS',
     parser: `${String(doc.file_type || 'DOC').toUpperCase()} · ${doc.chunk_count ?? 0} chunks`,
-    status: 'Indexed',
+    status: doc.storage === 'app_db' ? 'Stored Forever' : 'Indexed',
   }))
 
   const docNames = new Set(mappedDocs.map((d) => d.name))
@@ -17,7 +43,13 @@ function mapBackendFiles(backendDocs = [], backendTables = []) {
     .filter((tbl) => tbl?.table_name && !docNames.has(tbl.table_name))
     .map((tbl) => ({
       name: tbl.table_name,
-      scope: 'Supabase SQL',
+      fileType: 'sql',
+      fileSizeBytes: 0,
+      sizeLabel: '',
+      uploadedAt: '',
+      uploadedDateLabel: '',
+      storage: 'connected_db',
+      scope: 'Postgres SQL',
       parser: `${tbl.row_count ?? 0} rows · Table`,
       status: 'Table',
     }))
@@ -68,6 +100,7 @@ export function WorkspaceProvider({ children }) {
     }
   })
   const [llmModel, setLlmModel] = useState('')
+  const [availableModels, setAvailableModels] = useState([])
   const [apiKey, setApiKey] = useState(() => {
     try {
       return localStorage.getItem('qb_saved_api_key') || ''
@@ -86,6 +119,7 @@ export function WorkspaceProvider({ children }) {
   const [activeThreadId, setActiveThreadId] = useState('')
   const [artifacts, setArtifacts] = useState([])
   const [documents, setDocuments] = useState([])
+  const [attachedFiles, setAttachedFiles] = useState([])
 
   function mapHydratedThreads(rawThreads = []) {
     return (rawThreads || []).map((thr) => ({
@@ -123,20 +157,34 @@ export function WorkspaceProvider({ children }) {
     }))
   }
 
-  const refreshSavedWorkspace = useCallback(async () => {
+  const refreshSavedWorkspace = useCallback(async (overrideToken = '', overrideUri = '') => {
     const token = sessionStorage.getItem('access_token')
-    if (!token) return
-    try {
-      const res = await api.get('/api/chats')
-      const data = res.data || {}
-      if (Array.isArray(data.threads)) {
-        setThreads(mapHydratedThreads(data.threads))
+    if (!token && !overrideToken && !overrideUri) return
+    if (token) {
+      try {
+        const res = await api.get('/api/chats')
+        const data = res.data || {}
+        if (Array.isArray(data.threads)) {
+          setThreads(mapHydratedThreads(data.threads))
+        }
+        if (Array.isArray(data.artifacts)) {
+          setArtifacts(mapHydratedArtifacts(data.artifacts))
+        }
+      } catch {
+        // Ignore unauthenticated or transient load errors on initial boot
       }
-      if (Array.isArray(data.artifacts)) {
-        setArtifacts(mapHydratedArtifacts(data.artifacts))
+    }
+    try {
+      const headers = {}
+      if (overrideUri) headers['X-DB-URI'] = overrideUri
+      if (overrideToken) headers['X-Session-Token'] = overrideToken
+      const filesRes = await api.get('/api/files', { headers })
+      const fdata = filesRes.data || {}
+      if (Array.isArray(fdata.documents) || Array.isArray(fdata.tables)) {
+        setDocuments(mapBackendFiles(fdata.documents || [], fdata.tables || []))
       }
     } catch {
-      // Ignore unauthenticated or transient load errors on initial boot
+      // Ignore transient files fetch failure
     }
   }, [])
 
@@ -154,6 +202,16 @@ export function WorkspaceProvider({ children }) {
         }
         if (Array.isArray(data.artifacts)) {
           setArtifacts(mapHydratedArtifacts(data.artifacts))
+        }
+      })
+      .catch(() => {})
+    api
+      .get('/api/files')
+      .then((res) => {
+        if (!active) return
+        const fdata = res.data || {}
+        if (Array.isArray(fdata.documents) || Array.isArray(fdata.tables)) {
+          setDocuments(mapBackendFiles(fdata.documents || [], fdata.tables || []))
         }
       })
       .catch(() => {})
@@ -177,11 +235,22 @@ export function WorkspaceProvider({ children }) {
     return ''
   }
 
+  function getUserName() {
+    try {
+      const raw = sessionStorage.getItem('user')
+      if (raw) return JSON.parse(raw).name || ''
+    } catch {
+      // ignore storage errors
+    }
+    return ''
+  }
+
   function connectSession({
     nextDbUri = '',
     nextLiveDbUri = '',
     nextProvider = 'gemini',
     nextLlmModel = '',
+    nextAvailableModels = [],
     nextApiKey = '',
     nextSessionToken = '',
     backendDocs,
@@ -192,6 +261,7 @@ export function WorkspaceProvider({ children }) {
     setSessionToken(nextSessionToken)
     setProvider(nextProvider)
     setLlmModel(nextLlmModel)
+    setAvailableModels(Array.isArray(nextAvailableModels) ? nextAvailableModels : [])
     setApiKey(nextApiKey)
     try {
       localStorage.setItem('qb_llm_provider', nextProvider)
@@ -212,7 +282,7 @@ export function WorkspaceProvider({ children }) {
     if (Array.isArray(backendDocs) || Array.isArray(backendTables)) {
       setDocuments(mapBackendFiles(backendDocs || [], backendTables || []))
     }
-    refreshSavedWorkspace()
+    refreshSavedWorkspace(nextSessionToken, nextDbUri)
   }
 
   async function disconnectDb() {
@@ -284,6 +354,7 @@ export function WorkspaceProvider({ children }) {
           llm_provider: provider,
           llm_model: llmModel || null,
           api_key: apiKey || null,
+          attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
         },
         { headers }
       )
@@ -342,7 +413,8 @@ export function WorkspaceProvider({ children }) {
 
   async function uploadFile(file, scope = 'confidential') {
     if (!file) return false
-    if (!connected || (!dbUri && !sessionToken)) {
+    const hasJwt = Boolean(sessionStorage.getItem('access_token'))
+    if (!connected && !hasJwt) {
       setWorkspaceError('Connect your workspace in Setup before attaching files.')
       return false
     }
@@ -350,12 +422,18 @@ export function WorkspaceProvider({ children }) {
 
     let uploadedEntry = {
       name: file.name,
-      scope: dbUri ? (scope === 'confidential' ? 'Confidential BYOS' : 'General RLS') : 'Session RAM',
+      fileType: String(file.name.split('.').pop() || 'doc').toLowerCase(),
+      fileSizeBytes: Number(file.size || 0),
+      sizeLabel: formatFileSize(file.size),
+      uploadedAt: new Date().toISOString(),
+      uploadedDateLabel: formatUploadDate(new Date().toISOString()),
+      storage: hasJwt && !dbUri ? 'app_db' : 'session_ram',
+      scope: hasJwt && !dbUri ? 'Stored Forever' : dbUri ? 'Confidential BYOS' : 'Session RAM',
       parser: file.name.endsWith('.pdf') ? 'RapidOCR 200 DPI' : 'In-RAM Staging',
-      status: 'Indexed',
+      status: hasJwt && !dbUri ? 'Stored Forever' : 'Indexed',
     }
 
-    if (dbUri || sessionToken) {
+    if (dbUri || sessionToken || hasJwt) {
       setUploadingFile(true)
       try {
         const form = new FormData()
@@ -370,23 +448,37 @@ export function WorkspaceProvider({ children }) {
         if (data.action === 'table_created') {
           uploadedEntry = {
             name: data.table_name || file.name,
-            scope: 'Supabase SQL',
+            fileType: String(data.file_type || 'csv').toLowerCase(),
+            fileSizeBytes: Number(file.size || 0),
+            sizeLabel: formatFileSize(file.size),
+            uploadedAt: new Date().toISOString(),
+            uploadedDateLabel: formatUploadDate(new Date().toISOString()),
+            storage: 'connected_db',
+            scope: 'Postgres SQL',
             parser: `${data.row_count ?? 0} rows · ${String(data.file_type || 'CSV').toUpperCase()}`,
             status: 'Table',
           }
         } else {
           const ocrNote = data.ocr_pages > 0 ? 'RapidOCR' : String(data.file_type || 'RAG').toUpperCase()
           const rowPart = data.row_count != null ? `${data.row_count} rows · ` : ''
+          const sz = Number(data.file_size_bytes || file.size || 0)
+          const upAt = data.uploaded_at || new Date().toISOString()
           uploadedEntry = {
             name: data.filename || file.name,
+            fileType: String(data.file_type || 'doc').toLowerCase(),
+            fileSizeBytes: sz,
+            sizeLabel: formatFileSize(sz),
+            uploadedAt: upAt,
+            uploadedDateLabel: formatUploadDate(upAt),
+            storage: data.storage || 'app_db',
             scope:
-              data.storage === 'session_ram'
-                ? 'Session RAM'
-                : data.category === 'confidential'
-                  ? 'Confidential BYOS'
-                  : data.category || 'General RLS',
+              data.storage === 'app_db'
+                ? 'Stored Forever'
+                : data.storage === 'session_ram'
+                  ? 'Session RAM'
+                  : data.category || 'Confidential BYOS',
             parser: `${ocrNote} · ${rowPart}${data.chunk_count ?? 0} chunks`,
-            status: 'Indexed',
+            status: data.storage === 'app_db' ? 'Stored Forever' : 'Indexed',
           }
         }
       } catch (err) {
@@ -404,10 +496,20 @@ export function WorkspaceProvider({ children }) {
     }
 
     setDocuments((prev) => [uploadedEntry, ...prev.filter((d) => d.name !== uploadedEntry.name)])
+    setAttachedFiles((prev) => [uploadedEntry, ...prev.filter((d) => d.name !== uploadedEntry.name)])
     return true
   }
 
-  async function saveArtifact(name, contentText = '') {
+  function attachFileFromHistory(doc) {
+    if (!doc?.name) return
+    setAttachedFiles((prev) => [doc, ...prev.filter((d) => d.name !== doc.name)])
+  }
+
+  function detachFile(name) {
+    setAttachedFiles((prev) => prev.filter((d) => d.name !== name))
+  }
+
+  async function saveArtifact(name, contentText = '', mimeType = 'text/plain') {
     const token = sessionStorage.getItem('access_token')
     const latestReply =
       contentText ||
@@ -419,7 +521,7 @@ export function WorkspaceProvider({ children }) {
           filename: name,
           content_text: latestReply,
           folder_name: 'exports',
-          mime_type: 'text/plain',
+          mime_type: mimeType,
           thread_id: activeThreadId || null,
         })
         const saved = res.data
@@ -434,22 +536,56 @@ export function WorkspaceProvider({ children }) {
             },
             ...prev,
           ])
-          return
+          return saved
         }
       } catch {
         // Fall through to client state entry if backend unavailable
       }
     }
-    setArtifacts((prev) => [
-      {
-        id: Date.now(),
-        tag: 'SAVED EXPORT',
-        name,
-        note: 'Saved to Output Folder',
-        threadId: activeThreadId || 'thr_emp',
-      },
-      ...prev,
-    ])
+    const localArt = {
+      id: Date.now(),
+      tag: 'SAVED EXPORT',
+      name,
+      note: 'Saved to Generated Files',
+      threadId: activeThreadId || 'thr_emp',
+      contentText: latestReply,
+    }
+    setArtifacts((prev) => [localArt, ...prev])
+    return localArt
+  }
+
+  async function downloadArtifact(art) {
+    if (!art) return
+    const token = sessionStorage.getItem('access_token')
+    if (token && typeof art.id === 'number') {
+      try {
+        const res = await api.get(`/api/artifacts/${encodeURIComponent(art.id)}/download`, {
+          responseType: 'blob',
+        })
+        const url = window.URL.createObjectURL(res.data)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = art.name || `report_${art.id}`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        window.URL.revokeObjectURL(url)
+        return
+      } catch {
+        // Fallback below
+      }
+    }
+    if (art.contentText) {
+      const blob = new Blob([art.contentText], { type: 'text/plain;charset=utf-8' })
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = art.name || 'report.txt'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.URL.revokeObjectURL(url)
+    }
   }
 
   async function deleteThread(id) {
@@ -470,7 +606,8 @@ export function WorkspaceProvider({ children }) {
 
   async function removeDocument(name) {
     setWorkspaceError('')
-    if (dbUri || sessionToken) {
+    const hasJwt = Boolean(sessionStorage.getItem('access_token'))
+    if (dbUri || sessionToken || hasJwt) {
       try {
         const headers = {}
         if (dbUri) headers['X-DB-URI'] = dbUri
@@ -484,6 +621,7 @@ export function WorkspaceProvider({ children }) {
       }
     }
     setDocuments((prev) => prev.filter((doc) => doc.name !== name))
+    setAttachedFiles((prev) => prev.filter((doc) => doc.name !== name))
   }
 
   async function removeArtifact(id) {
@@ -523,6 +661,8 @@ export function WorkspaceProvider({ children }) {
     setActiveThreadId('')
     setArtifacts([])
     setDocuments([])
+    setAttachedFiles([])
+    setAvailableModels([])
     setSupabaseGateOpen(false)
     setFilesDrawerOpen(false)
   }
@@ -535,7 +675,10 @@ export function WorkspaceProvider({ children }) {
         hasSupabase,
         hasLiveDb,
         provider,
+        setProvider,
         llmModel,
+        setLlmModel,
+        availableModels,
         connected,
         lockedThread,
         supabaseGateOpen,
@@ -547,17 +690,23 @@ export function WorkspaceProvider({ children }) {
         messages,
         artifacts,
         documents,
+        attachedFiles,
         uploadingFile,
         workspaceError,
+        setWorkspaceError,
         clearWorkspaceError: () => setWorkspaceError(''),
         userEmail: getUserEmail(),
+        userName: getUserName(),
         connectSession,
         disconnectDb,
         startNewChat,
         openThread,
         sendQuestion,
         uploadFile,
+        attachFileFromHistory,
+        detachFile,
         saveArtifact,
+        downloadArtifact,
         deleteThread,
         removeDocument,
         removeArtifact,
