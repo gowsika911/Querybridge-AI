@@ -490,6 +490,19 @@
   flex-shrink: 0;
 }
 
+@media (min-width: 1560px) {
+  .setup-navbar-inner,
+  .setup-container {
+    max-width: min(90vw, 1520px);
+  }
+  .setup-info h1 {
+    font-size: clamp(46px, 4.2vw, 68px);
+  }
+  .setup-card-stack {
+    width: min(500px, 100%);
+  }
+}
+
 @media (max-width: 920px) {
   .setup-navbar-inner {
     padding: 14px 20px;

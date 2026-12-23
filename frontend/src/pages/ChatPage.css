@@ -675,6 +675,17 @@
   color: var(--qb-ink-3);
 }
 
+@media (min-width: 1560px) {
+  .chat-messages,
+  .chat-composer-shell {
+    width: min(980px, 92%);
+  }
+  .chat-msg-text,
+  .chat-ans-list {
+    font-size: 15.5px;
+  }
+}
+
 @media (max-width: 720px) {
   .chat-feed {
     padding: 14px 12px 8px;

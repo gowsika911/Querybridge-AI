@@ -430,6 +430,19 @@
   text-decoration: underline;
 }
 
+@media (min-width: 1560px) {
+  .login-navbar-inner,
+  .login-main {
+    max-width: min(90vw, 1520px);
+  }
+  .login-headline {
+    font-size: clamp(48px, 4.4vw, 72px);
+  }
+  .login-card-stack {
+    width: min(470px, 100%);
+  }
+}
+
 @media (max-width: 920px) {
   .login-navbar-inner {
     padding: 14px 20px;

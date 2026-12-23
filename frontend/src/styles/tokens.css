@@ -55,14 +55,14 @@
   --qb-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --qb-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Type Scale */
-  --qb-text-hero: clamp(32px, 4.4vw, 56px);
-  --qb-text-h1: clamp(26px, 2.8vw, 34px);
-  --qb-text-h2: clamp(19px, 2.3vw, 26px);
-  --qb-text-h3: 15px;
-  --qb-text-body-lg: 15.5px;
-  --qb-text-body: 13.5px;
-  --qb-text-sm: 12.5px;
+  /* Type Scale (Fluid across phones, laptops, big displays & projectors) */
+  --qb-text-hero: clamp(32px, 4.4vw, 68px);
+  --qb-text-h1: clamp(26px, 2.8vw, 42px);
+  --qb-text-h2: clamp(19px, 2.2vw, 32px);
+  --qb-text-h3: clamp(15px, 1.1vw, 18px);
+  --qb-text-body-lg: clamp(14.5px, 1.1vw, 18px);
+  --qb-text-body: clamp(13.5px, 0.95vw, 16px);
+  --qb-text-sm: clamp(12px, 0.85vw, 14px);
   --qb-text-xs: 11px;
 
   /* Radii */
@@ -104,5 +104,18 @@
 @media (prefers-reduced-motion: reduce) {
   .qb-diamond-float {
     animation: none !important;
+  }
+}
+
+/* Smooth proportional scaling on big laptops, external monitors & projectors */
+@media (min-width: 1560px) {
+  html {
+    font-size: 17px;
+  }
+}
+
+@media (min-width: 1900px) {
+  html {
+    font-size: 19px;
   }
 }

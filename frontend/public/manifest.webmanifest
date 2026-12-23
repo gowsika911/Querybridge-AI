@@ -2,7 +2,7 @@
   "name": "QueryBridge AI",
   "short_name": "QueryBridge",
   "description": "Zero-Data-Custody SQL & Document Workspace",
-  "start_url": "/login",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#EFEAFF",

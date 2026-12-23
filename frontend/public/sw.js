@@ -1,4 +1,4 @@
-const CACHE_NAME = 'querybridge-v2'
+const CACHE_NAME = 'querybridge-v3'
 const CORE_ASSETS = [
   '/',
   '/index.html',

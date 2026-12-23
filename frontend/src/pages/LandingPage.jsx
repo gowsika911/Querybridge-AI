@@ -644,9 +644,9 @@ export default function LandingPage() {
                 <div className="qb-price-card">
                   <div>
                     <span className="qb-card-k">ENTERPRISE</span>
-                    <div className="qb-price-val">Custom</div>
+                    <div className="qb-price-val">Contact</div>
                     <p className="qb-price-desc">
-                      For organizations with custom security reviews and dedicated hosting.
+                      Reach our team directly for custom security reviews, onboarding, and hosting.
                     </p>
                     <ul className="qb-price-ul">
                       <li>
@@ -660,6 +660,14 @@ export default function LandingPage() {
                         <Check size={14} color="var(--qb-emerald)" /> Dedicated Onboarding &amp; SLA
                       </li>
                     </ul>
+                    <div className="qb-contact-strip">
+                      <a href="mailto:quantum5@gmail.com">quantum5@gmail.com</a>
+                      <div className="qb-contact-phones">
+                        <a href="tel:+917200740595">7200740595</a>
+                        <span>·</span>
+                        <a href="tel:+916379394901">6379394901</a>
+                      </div>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -670,7 +678,7 @@ export default function LandingPage() {
                       setSalesOpen(true)
                     }}
                   >
-                    Contact Sales
+                    Contact Us
                   </button>
                 </div>
               </div>
@@ -738,11 +746,17 @@ export default function LandingPage() {
             <div className="qb-dialog-body">
               {salesSent ? (
                 <div className="qb-sales-ok">
-                  <strong>Request recorded for {salesEmail}</strong>
+                  <strong>Inquiry ready for {salesEmail}</strong>
                   <p>
-                    Our solutions team will follow up with Private VPC and custom Postgres read-only
-                    deployment options for your workspace.
+                    Your email draft was prepared for{' '}
+                    <a href="mailto:quantum5@gmail.com">quantum5@gmail.com</a>. You can also call
+                    or WhatsApp us directly:
                   </p>
+                  <div className="qb-contact-phones qb-contact-modal-phones">
+                    <a href="tel:+917200740595">7200740595</a>
+                    <span>·</span>
+                    <a href="tel:+916379394901">6379394901</a>
+                  </div>
                   <button
                     type="button"
                     className="qb-btn qb-btn-primary"
@@ -758,9 +772,24 @@ export default function LandingPage() {
                   onSubmit={(e) => {
                     e.preventDefault()
                     if (!salesEmail.trim()) return
+                    const subject = encodeURIComponent(
+                      `QueryBridge AI Enterprise Inquiry (${salesTeam})`
+                    )
+                    const body = encodeURIComponent(
+                      `Hi QueryBridge AI Team,\n\nWork Email: ${salesEmail.trim()}\nTeam Size: ${salesTeam}\n\nWe would like to discuss Enterprise onboarding and deployment.`
+                    )
+                    window.location.href = `mailto:quantum5@gmail.com?subject=${subject}&body=${body}`
                     setSalesSent(true)
                   }}
                 >
+                  <div className="qb-contact-box">
+                    <a href="mailto:quantum5@gmail.com">quantum5@gmail.com</a>
+                    <div className="qb-contact-phones">
+                      <a href="tel:+917200740595">7200740595</a>
+                      <span>·</span>
+                      <a href="tel:+916379394901">6379394901</a>
+                    </div>
+                  </div>
                   <label>
                     <span>Work Email</span>
                     <input
@@ -781,7 +810,7 @@ export default function LandingPage() {
                   </label>
                   <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
                     <button type="submit" className="qb-btn qb-btn-primary" style={{ flex: 1 }}>
-                      Request Architecture Call →
+                      Send Email Inquiry →
                     </button>
                     <button
                       type="button"
