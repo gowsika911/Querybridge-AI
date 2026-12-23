@@ -227,9 +227,10 @@ export default function ChatPage() {
     fileInputRef.current?.click()
   }
 
-  async function attachIncomingFiles(fileList) {
+  async function attachIncomingFiles(fileList, closeModalOnSuccess = false) {
     const files = Array.from(fileList || [])
     if (!files.length) return
+    let anyOk = false
     for (const rawFile of files) {
       const needsUniqueName = !rawFile.name || rawFile.name === 'image.png'
       const safeName = needsUniqueName ? `pasted-image-${Date.now()}.png` : rawFile.name
@@ -237,7 +238,11 @@ export default function ChatPage() {
         safeName === rawFile.name
           ? rawFile
           : new File([rawFile], safeName, { type: rawFile.type || 'image/png' })
-      await uploadFile(normalizedFile, 'confidential')
+      const ok = await uploadFile(normalizedFile, 'confidential')
+      if (ok) anyOk = true
+    }
+    if (closeModalOnSuccess && anyOk) {
+      setUploadedModalOpen(false)
     }
   }
 
@@ -273,7 +278,10 @@ export default function ChatPage() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    await uploadFile(file, 'confidential')
+    const ok = await uploadFile(file, 'confidential')
+    if (ok) {
+      setUploadedModalOpen(false)
+    }
   }
 
   async function handleExportAnswer(msg, idx, kind) {
@@ -461,7 +469,7 @@ export default function ChatPage() {
               <span className="chat-claude-mark" aria-hidden="true">
                 <Sparkles size={20} />
               </span>
-              <h1>How can I help you today, {displayName}?</h1>
+              <h1>Hello, {displayName}</h1>
             </div>
 
             {composerNode}
@@ -669,7 +677,7 @@ export default function ChatPage() {
                 e.preventDefault()
                 setModalDragOver(false)
                 if (e.dataTransfer?.files?.length) {
-                  await attachIncomingFiles(e.dataTransfer.files)
+                  await attachIncomingFiles(e.dataTransfer.files, true)
                 }
               }}
             >

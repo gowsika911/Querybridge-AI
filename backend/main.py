@@ -382,7 +382,9 @@ def disconnect_session(
 @app.get("/api/chats")
 def list_user_chats_and_artifacts(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
     """Cross-device sync: returns saved chat threads, messages & output folders from App DB."""
-    return load_user_workspace(settings.app_db_url, user["company_id"], user["sub"])
+    ws = load_user_workspace(settings.app_db_url, user["company_id"], user["sub"])
+    ws["user"] = {"email": user.get("email", ""), "name": user.get("name", "")}
+    return ws
 
 
 @app.delete("/api/chats/{thread_id}")

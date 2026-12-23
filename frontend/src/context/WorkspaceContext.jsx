@@ -120,6 +120,14 @@ export function WorkspaceProvider({ children }) {
   const [artifacts, setArtifacts] = useState([])
   const [documents, setDocuments] = useState([])
   const [attachedFiles, setAttachedFiles] = useState([])
+  const [syncedUser, setSyncedUser] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('user')
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
 
   function mapHydratedThreads(rawThreads = []) {
     return (rawThreads || []).map((thr) => ({
@@ -170,6 +178,9 @@ export function WorkspaceProvider({ children }) {
         if (Array.isArray(data.artifacts)) {
           setArtifacts(mapHydratedArtifacts(data.artifacts))
         }
+        if (data.user) {
+          setSyncedUser((prev) => ({ ...(prev || {}), ...data.user }))
+        }
       } catch {
         // Ignore unauthenticated or transient load errors on initial boot
       }
@@ -203,6 +214,9 @@ export function WorkspaceProvider({ children }) {
         if (Array.isArray(data.artifacts)) {
           setArtifacts(mapHydratedArtifacts(data.artifacts))
         }
+        if (data.user) {
+          setSyncedUser((prev) => ({ ...(prev || {}), ...data.user }))
+        }
       })
       .catch(() => {})
     api
@@ -228,21 +242,27 @@ export function WorkspaceProvider({ children }) {
   function getUserEmail() {
     try {
       const raw = sessionStorage.getItem('user')
-      if (raw) return JSON.parse(raw).email || ''
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.email) return parsed.email
+      }
     } catch {
       // ignore storage errors
     }
-    return ''
+    return syncedUser?.email || ''
   }
 
   function getUserName() {
     try {
       const raw = sessionStorage.getItem('user')
-      if (raw) return JSON.parse(raw).name || ''
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.name) return parsed.name
+      }
     } catch {
       // ignore storage errors
     }
-    return ''
+    return syncedUser?.name || ''
   }
 
   function connectSession({
