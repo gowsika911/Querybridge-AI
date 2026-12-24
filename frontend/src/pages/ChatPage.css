@@ -816,6 +816,123 @@
   color: var(--qb-ink);
 }
 
+.qb-history-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.qb-select-all-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--qb-ink-2);
+  cursor: pointer;
+}
+
+.qb-row-checkbox,
+.qb-select-all-label input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--qb-purple);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.qb-delete-selected-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--qb-rose-border);
+  background: var(--qb-rose-soft);
+  color: var(--qb-rose);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.qb-delete-selected-btn:hover {
+  background: #fee2e2;
+}
+
+.qb-confirm-delete-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  flex-wrap: wrap;
+}
+
+.qb-confirm-delete-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.qb-confirm-delete-text strong {
+  display: block;
+  font-size: 12.5px;
+  color: #991b1b;
+}
+
+.qb-confirm-delete-text span {
+  display: block;
+  font-size: 11.5px;
+  color: #b91c1c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qb-confirm-delete-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.qb-confirm-cancel-btn,
+.qb-confirm-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qb-confirm-cancel-btn {
+  border: 1px solid #e2d8f8;
+  background: #ffffff;
+  color: var(--qb-ink-2);
+}
+
+.qb-confirm-danger-btn {
+  border: none;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.qb-confirm-danger-btn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.qb-history-row.selected {
+  background: #f9f5ff;
+}
+
 .qb-history-search {
   display: inline-flex;
   align-items: center;

@@ -76,13 +76,17 @@ export default function ChatPage() {
     uploadFile,
     attachFileFromHistory,
     detachFile,
-    removeDocument,
+    removeDocumentsBatch,
     saveArtifact,
+    downloadArtifact,
   } = useWorkspace()
 
   const [input, setInput] = useState('')
   const [uploadedModalOpen, setUploadedModalOpen] = useState(false)
   const [fileSearch, setFileSearch] = useState('')
+  const [selectedDocs, setSelectedDocs] = useState([])
+  const [confirmDeleteNames, setConfirmDeleteNames] = useState([])
+  const [deletingDocs, setDeletingDocs] = useState(false)
   const [copiedKey, setCopiedKey] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [modalDragOver, setModalDragOver] = useState(false)
@@ -284,21 +288,89 @@ export default function ChatPage() {
     }
   }
 
+  const EXPORT_FORMATS = [
+    {
+      kind: 'pdf',
+      label: 'Save PDF',
+      ext: 'pdf',
+      mime: 'application/pdf',
+      prefix: 'Query_Report',
+      icon: 'pdf',
+    },
+    {
+      kind: 'excel',
+      label: 'Save Excel',
+      ext: 'xlsx',
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      prefix: 'Query_Export',
+      icon: 'xlsx',
+    },
+    {
+      kind: 'word',
+      label: 'Save Word',
+      ext: 'docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      prefix: 'Query_Doc',
+      icon: 'doc',
+    },
+    {
+      kind: 'csv',
+      label: 'Save CSV',
+      ext: 'csv',
+      mime: 'text/csv; charset=utf-8',
+      prefix: 'Query_Data',
+      icon: 'xlsx',
+    },
+    {
+      kind: 'markdown',
+      label: 'Save MD',
+      ext: 'md',
+      mime: 'text/markdown; charset=utf-8',
+      prefix: 'Query_Note',
+      icon: 'doc',
+    },
+  ]
+
   async function handleExportAnswer(msg, idx, kind) {
+    const spec = EXPORT_FORMATS.find((f) => f.kind === kind) || EXPORT_FORMATS[0]
     const ts = new Date().toISOString().slice(0, 10)
-    if (kind === 'excel') {
-      const fname = `Query_Export_${idx + 1}_${ts}.xlsx`
-      const content = buildMarkdownTableFromMsg(msg)
-      await saveArtifact(
-        fname,
-        content,
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      )
-    } else {
-      const fname = `Query_Report_${idx + 1}_${ts}.pdf`
-      await saveArtifact(fname, msg.text || '', 'application/pdf')
+    const fname = `${spec.prefix}_${idx + 1}_${ts}.${spec.ext}`
+    const content =
+      spec.kind === 'excel' || spec.kind === 'csv' ? buildMarkdownTableFromMsg(msg) : msg.text || ''
+    const saved = await saveArtifact(fname, content, spec.mime)
+    if (saved) {
+      await downloadArtifact(saved)
     }
     setFilesDrawerOpen(true)
+  }
+
+  function toggleDocSelection(name) {
+    setSelectedDocs((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+    )
+  }
+
+  function toggleSelectAllVisible() {
+    const visibleNames = filteredUploadedDocs.map((d) => d.name)
+    const allSelected =
+      visibleNames.length > 0 && visibleNames.every((n) => selectedDocs.includes(n))
+    if (allSelected) {
+      setSelectedDocs((prev) => prev.filter((n) => !visibleNames.includes(n)))
+    } else {
+      setSelectedDocs((prev) => Array.from(new Set([...prev, ...visibleNames])))
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!confirmDeleteNames.length || deletingDocs) return
+    setDeletingDocs(true)
+    const ok = await removeDocumentsBatch(confirmDeleteNames)
+    setDeletingDocs(false)
+    if (ok) {
+      const removedSet = new Set(confirmDeleteNames)
+      setSelectedDocs((prev) => prev.filter((n) => !removedSet.has(n)))
+      setConfirmDeleteNames([])
+    }
   }
 
   const composerNode = (
@@ -603,22 +675,17 @@ export default function ChatPage() {
                         {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
                         <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
                       </button>
-                      <button
-                        type="button"
-                        className="chat-save-btn"
-                        onClick={() => handleExportAnswer(m, idx, 'pdf')}
-                      >
-                        <FileText size={13} />
-                        <span>Save PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="chat-save-btn"
-                        onClick={() => handleExportAnswer(m, idx, 'excel')}
-                      >
-                        <FileSpreadsheet size={13} />
-                        <span>Save Excel</span>
-                      </button>
+                      {EXPORT_FORMATS.map((fmt) => (
+                        <button
+                          key={fmt.kind}
+                          type="button"
+                          className="chat-save-btn"
+                          onClick={() => handleExportAnswer(m, idx, fmt.kind)}
+                        >
+                          {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
+                          <span>{fmt.label}</span>
+                        </button>
+                      ))}
                     </div>
                   </article>
                 )
@@ -636,7 +703,10 @@ export default function ChatPage() {
           role="dialog"
           aria-modal="true"
           aria-label="My Uploaded Files"
-          onClick={() => setUploadedModalOpen(false)}
+          onClick={() => {
+            setConfirmDeleteNames([])
+            setUploadedModalOpen(false)
+          }}
         >
           <div className="qb-files-modal" onClick={(e) => e.stopPropagation()}>
             <div className="qb-files-modal-head">
@@ -659,7 +729,10 @@ export default function ChatPage() {
                   type="button"
                   className="qb-files-close"
                   aria-label="Close uploaded files"
-                  onClick={() => setUploadedModalOpen(false)}
+                  onClick={() => {
+                    setConfirmDeleteNames([])
+                    setUploadedModalOpen(false)
+                  }}
                 >
                   <X size={16} />
                 </button>
@@ -706,25 +779,89 @@ export default function ChatPage() {
                 <Clock size={14} />
                 <span>Your File History ({filteredUploadedDocs.length})</span>
               </div>
-              <div className="qb-history-search">
-                <Search size={13} />
-                <input
-                  type="search"
-                  placeholder="Search files..."
-                  value={fileSearch}
-                  onChange={(e) => setFileSearch(e.target.value)}
-                />
+              <div className="qb-history-actions-bar">
+                {filteredUploadedDocs.length > 0 && (
+                  <label className="qb-select-all-label">
+                    <input
+                      type="checkbox"
+                      checked={
+                        filteredUploadedDocs.length > 0 &&
+                        filteredUploadedDocs.every((d) => selectedDocs.includes(d.name))
+                      }
+                      onChange={toggleSelectAllVisible}
+                    />
+                    <span>Select All</span>
+                  </label>
+                )}
+                {selectedDocs.length > 0 && (
+                  <button
+                    type="button"
+                    className="qb-delete-selected-btn"
+                    onClick={() => setConfirmDeleteNames(selectedDocs)}
+                  >
+                    <Trash2 size={12} />
+                    <span>Delete Selected ({selectedDocs.length})</span>
+                  </button>
+                )}
+                <div className="qb-history-search">
+                  <Search size={13} />
+                  <input
+                    type="search"
+                    placeholder="Search files..."
+                    value={fileSearch}
+                    onChange={(e) => setFileSearch(e.target.value)}
+                  />
+                </div>
               </div>
             </div>
+
+            {confirmDeleteNames.length > 0 && (
+              <div className="qb-confirm-delete-box" role="alertdialog" aria-label="Confirm permanent delete">
+                <div className="qb-confirm-delete-text">
+                  <strong>
+                    Permanently delete {confirmDeleteNames.length} file
+                    {confirmDeleteNames.length > 1 ? 's' : ''} from Neon DB?
+                  </strong>
+                  <span>{confirmDeleteNames.join(', ')}</span>
+                </div>
+                <div className="qb-confirm-delete-actions">
+                  <button
+                    type="button"
+                    className="qb-confirm-cancel-btn"
+                    disabled={deletingDocs}
+                    onClick={() => setConfirmDeleteNames([])}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="qb-confirm-danger-btn"
+                    disabled={deletingDocs}
+                    onClick={handleConfirmDelete}
+                  >
+                    <Trash2 size={12} />
+                    <span>{deletingDocs ? 'Deleting...' : 'Confirm Delete'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="qb-history-list">
               {filteredUploadedDocs.length ? (
                 filteredUploadedDocs.map((doc) => {
                   const badge = getFileTypeBadge(doc.name, doc.fileType)
                   const isAttached = attachedFiles.some((f) => f.name === doc.name)
+                  const isChecked = selectedDocs.includes(doc.name)
                   return (
-                    <div key={doc.name} className="qb-history-row">
+                    <div key={doc.name} className={`qb-history-row ${isChecked ? 'selected' : ''}`}>
                       <div className="qb-history-row-left">
+                        <input
+                          type="checkbox"
+                          className="qb-row-checkbox"
+                          checked={isChecked}
+                          aria-label={`Select ${doc.name}`}
+                          onChange={() => toggleDocSelection(doc.name)}
+                        />
                         <span className={`qb-ftype-badge ${badge.cls}`}>{badge.label}</span>
                         <div className="qb-history-meta">
                           <strong>{doc.name}</strong>
@@ -754,7 +891,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           className="qb-row-delete-btn"
-                          onClick={() => removeDocument(doc.name)}
+                          onClick={() => setConfirmDeleteNames([doc.name])}
                         >
                           <Trash2 size={12} />
                           <span>Delete</span>

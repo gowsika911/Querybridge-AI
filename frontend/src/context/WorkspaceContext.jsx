@@ -156,13 +156,19 @@ export function WorkspaceProvider({ children }) {
   }
 
   function mapHydratedArtifacts(rawArtifacts = []) {
-    return (rawArtifacts || []).map((a) => ({
-      id: a.id,
-      tag: 'SAVED EXPORT',
-      name: a.filename,
-      note: `Folder: ${a.folder_name || 'exports'}`,
-      threadId: a.thread_id || '',
-    }))
+    return (rawArtifacts || []).map((a) => {
+      const fmt = a.file_format || String(a.filename || '').split('.').pop()?.toUpperCase() || 'TXT'
+      const sz = a.file_size_label || ''
+      return {
+        id: a.id,
+        tag: 'SAVED EXPORT',
+        name: a.filename,
+        fileFormat: fmt,
+        fileSizeLabel: sz,
+        note: sz ? `${fmt} · ${sz}` : `Format: ${fmt}`,
+        threadId: a.thread_id || '',
+      }
+    })
   }
 
   const refreshSavedWorkspace = useCallback(async (overrideToken = '', overrideUri = '') => {
@@ -447,10 +453,10 @@ export function WorkspaceProvider({ children }) {
       sizeLabel: formatFileSize(file.size),
       uploadedAt: new Date().toISOString(),
       uploadedDateLabel: formatUploadDate(new Date().toISOString()),
-      storage: hasJwt && !dbUri ? 'app_db' : 'session_ram',
-      scope: hasJwt && !dbUri ? 'Stored Forever' : dbUri ? 'Confidential BYOS' : 'Session RAM',
+      storage: hasJwt ? 'app_db' : 'session_ram',
+      scope: hasJwt ? 'Stored Forever' : dbUri ? 'Confidential BYOS' : 'Session RAM',
       parser: file.name.endsWith('.pdf') ? 'RapidOCR 200 DPI' : 'In-RAM Staging',
-      status: hasJwt && !dbUri ? 'Stored Forever' : 'Indexed',
+      status: hasJwt ? 'Stored Forever' : 'Indexed',
     }
 
     if (dbUri || sessionToken || hasJwt) {
@@ -458,10 +464,11 @@ export function WorkspaceProvider({ children }) {
       try {
         const form = new FormData()
         form.append('file', file)
-        if (dbUri) form.append('db_uri', dbUri)
+        if (!hasJwt && dbUri) form.append('db_uri', dbUri)
+        form.append('storage_scope', hasJwt ? 'neon' : scope === 'confidential' ? 'confidential' : 'general')
         form.append('category', scope === 'confidential' ? 'confidential' : 'general')
         const headers = {}
-        if (dbUri) headers['X-DB-URI'] = dbUri
+        if (!hasJwt && dbUri) headers['X-DB-URI'] = dbUri
         if (sessionToken) headers['X-Session-Token'] = sessionToken
         const res = await api.post('/api/upload-file', form, { headers })
         const data = res.data || {}
@@ -546,17 +553,19 @@ export function WorkspaceProvider({ children }) {
         })
         const saved = res.data
         if (saved?.id) {
-          setArtifacts((prev) => [
-            {
-              id: saved.id,
-              tag: 'SAVED EXPORT',
-              name: saved.filename || name,
-              note: `Folder: ${saved.folder_name || 'exports'}`,
-              threadId: saved.thread_id || activeThreadId || '',
-            },
-            ...prev,
-          ])
-          return saved
+          const fmt = saved.file_format || String(name.split('.').pop() || 'TXT').toUpperCase()
+          const sz = saved.file_size_label || ''
+          const uiArt = {
+            id: saved.id,
+            tag: 'SAVED EXPORT',
+            name: saved.filename || name,
+            fileFormat: fmt,
+            fileSizeLabel: sz,
+            note: sz ? `${fmt} · ${sz}` : `Format: ${fmt}`,
+            threadId: saved.thread_id || activeThreadId || '',
+          }
+          setArtifacts((prev) => [uiArt, ...prev])
+          return uiArt
         }
       } catch {
         // Fall through to client state entry if backend unavailable
@@ -644,6 +653,32 @@ export function WorkspaceProvider({ children }) {
     setAttachedFiles((prev) => prev.filter((doc) => doc.name !== name))
   }
 
+  async function removeDocumentsBatch(names = []) {
+    const cleanNames = Array.from(new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean)))
+    if (!cleanNames.length) return false
+    setWorkspaceError('')
+    const hasJwt = Boolean(sessionStorage.getItem('access_token'))
+    if (hasJwt) {
+      try {
+        await api.post('/api/files/batch-delete', { filenames: cleanNames })
+      } catch (err) {
+        if (err?.response) {
+          setWorkspaceError(formatApiError(err, 'Failed to delete selected files.'))
+          return false
+        }
+      }
+    } else if (dbUri || sessionToken) {
+      for (const name of cleanNames) {
+        await removeDocument(name)
+      }
+      return true
+    }
+    const targetSet = new Set(cleanNames)
+    setDocuments((prev) => prev.filter((doc) => !targetSet.has(doc.name)))
+    setAttachedFiles((prev) => prev.filter((doc) => !targetSet.has(doc.name)))
+    return true
+  }
+
   async function removeArtifact(id) {
     const token = sessionStorage.getItem('access_token')
     if (token && typeof id === 'number') {
@@ -729,6 +764,7 @@ export function WorkspaceProvider({ children }) {
         downloadArtifact,
         deleteThread,
         removeDocument,
+        removeDocumentsBatch,
         removeArtifact,
         signOut,
       }}

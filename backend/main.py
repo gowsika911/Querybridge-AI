@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import os
 import sys
 import time
@@ -48,6 +50,7 @@ from backend.core.workspace_store import (
     append_chat_message,
     delete_chat_session,
     delete_permanent_user_doc,
+    delete_permanent_user_docs_batch,
     delete_user_artifact,
     get_chat_session,
     get_user_artifact,
@@ -121,6 +124,10 @@ class SaveArtifactRequest(BaseModel):
     folder_name: str = Field(default="exports", description="Output folder label")
     mime_type: str = Field(default="text/plain", description="MIME type")
     thread_id: Optional[str] = Field(default=None, description="Linked chat thread ID")
+
+
+class BatchDeleteFilesRequest(BaseModel):
+    filenames: list[str] = Field(..., min_length=1, description="One or more uploaded filenames to delete from Neon")
 
 
 def _check_embedder_ready() -> bool:
@@ -410,16 +417,22 @@ def create_artifact(
     payload: SaveArtifactRequest,
     user: dict[str, Any] = Depends(require_current_user),
 ) -> dict[str, Any]:
-    """Save a generated summary or export card to cross-device Output Folders."""
+    """Generate real binary + text export (PDF/XLSX/DOCX/CSV/MD) and persist in Neon."""
+    fname = os.path.basename(payload.filename or "report.txt")
+    raw_bytes, resolved_mime = _render_artifact_bytes(fname, payload.content_text)
+    mime_to_save = payload.mime_type if payload.mime_type and payload.mime_type != "text/plain" else resolved_mime
     return save_user_artifact(
         settings.app_db_url,
         user["company_id"],
         user["sub"],
-        filename=payload.filename,
+        filename=fname,
         content_text=payload.content_text,
         folder_name=payload.folder_name,
-        mime_type=payload.mime_type,
+        mime_type=mime_to_save,
         thread_id=payload.thread_id,
+        raw_bytes=raw_bytes,
+        user_name=user.get("name", ""),
+        user_email=user.get("email", ""),
     )
 
 
@@ -435,7 +448,7 @@ def remove_artifact(
 
 
 def _parse_markdown_or_text_rows(content_text: str) -> list[dict[str, Any]]:
-    """Extract tabular rows from Markdown pipe tables or fall back to structured lines for Excel export."""
+    """Extract tabular rows from Markdown pipe tables or fall back to structured lines for Excel/CSV export."""
     lines = [ln.strip() for ln in (content_text or "").splitlines() if ln.strip()]
     pipe_lines = [ln for ln in lines if "|" in ln]
     if len(pipe_lines) >= 2:
@@ -457,35 +470,64 @@ def _parse_markdown_or_text_rows(content_text: str) -> list[dict[str, Any]]:
     ]
 
 
+def _render_csv_bytes(content_text: str) -> bytes:
+    """Render structured rows as UTF-8 CSV bytes in RAM."""
+    rows = _parse_markdown_or_text_rows(content_text)
+    buf = io.StringIO()
+    headers = list(rows[0].keys()) if rows else ["Report"]
+    writer = csv.DictWriter(buf, fieldnames=headers)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buf.getvalue().encode("utf-8")
+
+
+def _render_artifact_bytes(filename: str, content_text: str) -> tuple[bytes, str]:
+    """Render PDF, Excel (.xlsx), Word (.docx), CSV, or Markdown/Text purely in RAM."""
+    fname = os.path.basename(filename or "report.txt")
+    lower = fname.lower()
+    title = fname.rsplit(".", 1)[0].replace("_", " ") if "." in fname else fname
+    from backend.ai.exporter import export_docx_bytes, export_excel_bytes, export_pdf_bytes
+
+    if lower.endswith(".pdf"):
+        return export_pdf_bytes(title, content_text), "application/pdf"
+    if lower.endswith(".xlsx"):
+        rows = _parse_markdown_or_text_rows(content_text)
+        return (
+            export_excel_bytes(rows, sheet_name="QueryBridgeExport"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    if lower.endswith(".docx"):
+        return (
+            export_docx_bytes(title, content_text),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    if lower.endswith(".csv"):
+        return _render_csv_bytes(content_text), "text/csv; charset=utf-8"
+    if lower.endswith(".md"):
+        return (content_text or "").encode("utf-8"), "text/markdown; charset=utf-8"
+    return (content_text or "").encode("utf-8"), "text/plain; charset=utf-8"
+
+
 @app.get("/api/artifacts/{artifact_id}/download")
 def download_artifact(
     artifact_id: int,
     user: dict[str, Any] = Depends(require_current_user),
 ) -> Response:
-    """Render and download a saved PDF or Excel report generated from chat."""
+    """Download stored binary report (or render on the fly for legacy rows) from Neon."""
     art = get_user_artifact(settings.app_db_url, user["company_id"], user["sub"], artifact_id)
     if not art:
         raise HTTPException(status_code=404, detail=f"Artifact '{artifact_id}' not found.")
 
     fname = os.path.basename(art.get("filename") or f"report_{artifact_id}.txt")
-    lower = fname.lower()
     content_text = str(art.get("content_text") or "")
-
-    from backend.ai.exporter import export_docx_bytes, export_excel_bytes, export_pdf_bytes
-
-    if lower.endswith(".pdf"):
-        raw = export_pdf_bytes(fname.rsplit(".", 1)[0].replace("_", " "), content_text)
-        media = "application/pdf"
-    elif lower.endswith(".xlsx"):
-        rows = _parse_markdown_or_text_rows(content_text)
-        raw = export_excel_bytes(rows, sheet_name="QueryBridgeExport")
-        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    elif lower.endswith(".docx"):
-        raw = export_docx_bytes(fname.rsplit(".", 1)[0].replace("_", " "), content_text)
-        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    stored_raw = art.get("file_data")
+    if isinstance(stored_raw, (bytes, bytearray)) and len(stored_raw) > 0:
+        raw = bytes(stored_raw)
+        _, default_media = _render_artifact_bytes(fname, "")
+        media = art.get("mime_type") or default_media
     else:
-        raw = content_text.encode("utf-8")
-        media = "text/plain; charset=utf-8"
+        raw, media = _render_artifact_bytes(fname, content_text)
 
     return Response(
         content=raw,
@@ -575,7 +617,7 @@ async def upload_file(
         return chunks_out, None, ocr_cnt
 
     try:
-        if user and not effective_uri:
+        if user and (not effective_uri or storage_scope.strip().lower() == "neon"):
             ram_chunks, row_cnt, ocr_pages = _parse_chunks_in_ram()
             out = save_permanent_user_doc(
                 settings.app_db_url,
@@ -589,6 +631,9 @@ async def upload_file(
                 doc_year=doc_year,
                 row_count=row_cnt,
                 ocr_pages=ocr_pages,
+                raw_bytes=file_bytes,
+                user_name=user.get("name", ""),
+                user_email=user.get("email", ""),
             )
         elif not effective_uri and x_session_token:
             expected_cid = user["company_id"] if user else None
@@ -639,6 +684,9 @@ async def upload_file(
                     doc_year=doc_year,
                     row_count=row_cnt,
                     ocr_pages=ocr_pages,
+                    raw_bytes=file_bytes,
+                    user_name=user.get("name", ""),
+                    user_email=user.get("email", ""),
                 )
             else:
                 out = index_document(
@@ -708,6 +756,21 @@ def get_files(
         "documents": merged,
         "tables": tables,
     }
+
+
+@app.post("/api/files/batch-delete")
+def batch_remove_files(
+    payload: BatchDeleteFilesRequest,
+    user: dict[str, Any] = Depends(require_current_user),
+) -> dict[str, Any]:
+    """Delete one or more permanently stored user documents from Neon in one confirmed batch."""
+    removed = delete_permanent_user_docs_batch(
+        settings.app_db_url,
+        user["company_id"],
+        user["sub"],
+        payload.filenames,
+    )
+    return {"deleted": removed, "count": len(removed), "kind": "app_db"}
 
 
 @app.delete("/api/files/{target_name}")
@@ -892,6 +955,8 @@ def chat(
             title=payload.question[:60],
             db_fingerprint=active_fp,
             is_db_connected=True,
+            user_name=user.get("name", ""),
+            user_email=user.get("email", ""),
         )
         append_chat_message(
             settings.app_db_url,
@@ -903,6 +968,9 @@ def chat(
             answer=str(result.get("answer") or ""),
             citations=result.get("citations") or [],
             tokens_used=int(result.get("tokens_used") or 0),
+            attached_filenames=payload.attached_filenames,
+            user_name=user.get("name", ""),
+            user_email=user.get("email", ""),
         )
         result["thread_id"] = active_tid
 
@@ -916,5 +984,7 @@ def chat(
         storage_scope="confidential",
         latency_ms=int((time.monotonic() - t0) * 1000),
         tokens_used=int(result.get("tokens_used") or 0),
+        user_name=user.get("name", "") if user else "",
+        user_email=user.get("email", "") if user else "",
     )
     return result

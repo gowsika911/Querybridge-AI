@@ -854,6 +854,21 @@
   color: #059669;
 }
 
+.ws-art-ico.csv {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.ws-art-ico.docx {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.ws-art-ico.md {
+  background: #f5f3ff;
+  color: #6929c4;
+}
+
 .ws-model-chip {
   padding: 4px 11px;
   border-radius: var(--qb-radius-pill);
@@ -949,6 +964,21 @@
 .ws-art-ico.xlsx {
   background: #ecfdf5;
   color: #059669;
+}
+
+.ws-art-ico.csv {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.ws-art-ico.docx {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.ws-art-ico.md {
+  background: #f5f3ff;
+  color: #6929c4;
 }
 
 .ws-model-chip {

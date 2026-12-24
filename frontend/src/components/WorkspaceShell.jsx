@@ -273,7 +273,7 @@ export default function WorkspaceShell({ children }) {
             <div className="ws-drawer-head">
               <div>
                 <h3>Generated Files</h3>
-                <p>PDF and Excel files generated from your chat answers.</p>
+                <p>PDF, Excel, Word, CSV, and Markdown files stored in Neon from your chats.</p>
               </div>
               <button
                 type="button"
@@ -289,7 +289,7 @@ export default function WorkspaceShell({ children }) {
               <Search size={14} />
               <input
                 type="search"
-                placeholder="Search generated PDF or Excel files..."
+                placeholder="Search generated PDF, Excel, Word, CSV, or MD..."
                 value={artifactSearch}
                 onChange={(e) => setArtifactSearch(e.target.value)}
               />
@@ -316,12 +316,22 @@ export default function WorkspaceShell({ children }) {
               <div className="ws-drawer-list">
                 {filteredArtifacts.length ? (
                   filteredArtifacts.map((art) => {
-                    const isExcel = String(art.name || '').toLowerCase().endsWith('.xlsx')
+                    const low = String(art.name || '').toLowerCase()
+                    const icoCls = low.endsWith('.xlsx')
+                      ? 'xlsx'
+                      : low.endsWith('.csv')
+                        ? 'csv'
+                        : low.endsWith('.docx')
+                          ? 'docx'
+                          : low.endsWith('.md')
+                            ? 'md'
+                            : 'pdf'
+                    const isTableFmt = icoCls === 'xlsx' || icoCls === 'csv'
                     return (
                       <div key={art.id} className="ws-drawer-row">
                         <div className="ws-drawer-row-main ws-drawer-art-main">
-                          <span className={`ws-art-ico ${isExcel ? 'xlsx' : 'pdf'}`}>
-                            {isExcel ? <FileSpreadsheet size={14} /> : <FileText size={14} />}
+                          <span className={`ws-art-ico ${icoCls}`}>
+                            {isTableFmt ? <FileSpreadsheet size={14} /> : <FileText size={14} />}
                           </span>
                           <div className="ws-drawer-art-text">
                             <strong>{art.name}</strong>
@@ -368,7 +378,7 @@ export default function WorkspaceShell({ children }) {
                   <div className="ws-drawer-empty">
                     {artifactSearch.trim()
                       ? `No generated files matching "${artifactSearch.trim()}".`
-                      : 'No generated PDF or Excel files yet. Click Save PDF or Save Excel on any chat reply.'}
+                      : 'No generated files yet. Use Save PDF, Save Excel, Save Word, Save CSV, or Save MD on any chat reply.'}
                   </div>
                 )}
               </div>

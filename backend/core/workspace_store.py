@@ -19,11 +19,183 @@ _MEM_CHATS: list[dict[str, Any]] = []
 _MEM_ARTIFACTS: list[dict[str, Any]] = []
 _MEM_EVENTS: list[dict[str, Any]] = []
 _MEM_DOCS: dict[tuple[str, str, str], dict[str, Any]] = {}
+_BOOTSTRAPPED_URIS: set[str] = set()
 _ART_SEQ = 0
 
 
 def _now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _format_size_label(size_bytes: int) -> str:
+    sz = max(0, int(size_bytes or 0))
+    if sz >= 1024 * 1024:
+        return f"{sz / (1024 * 1024):.1f} MB"
+    if sz >= 1024:
+        return f"{round(sz / 1024)} KB"
+    return f"{sz} B"
+
+
+def _format_ext(filename: str, fallback: str = "") -> str:
+    if "." in (filename or ""):
+        return filename.rsplit(".", 1)[-1].strip().upper() or fallback.upper() or "DOC"
+    return (fallback or "DOC").strip().upper()
+
+
+def _resolve_user_identity(
+    conn: Any,
+    user_id: Optional[str],
+    user_name: str = "",
+    user_email: str = "",
+) -> tuple[str, str]:
+    """Lookup human-readable user_name & user_email from qb_users when not explicitly supplied."""
+    name = (user_name or "").strip()
+    email = (user_email or "").strip()
+    if (name and email) or not user_id or user_id == "anonymous":
+        return name, email
+    try:
+        row = conn.execute(
+            text("SELECT full_name, email FROM qb_users WHERE id = :uid"),
+            {"uid": str(user_id)},
+        ).fetchone()
+        if row:
+            db_email = (row[1] or "").strip()
+            db_name = (row[0] or "").strip() or (db_email.split("@")[0] if db_email else "")
+            return name or db_name, email or db_email
+    except Exception:
+        pass
+    return name, email
+
+
+def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
+    """Idempotently add readable columns, raw binary storage, and Neon Console views."""
+    key = (app_db_uri or "__default__").strip()
+    if key in _BOOTSTRAPPED_URIS:
+        return
+    ddl_statements = [
+        "ALTER TABLE qb_users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_chat_sessions ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_chat_sessions ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_chats ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_chats ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_chats ADD COLUMN IF NOT EXISTS attached_files_json TEXT NOT NULL DEFAULT '[]';",
+        "ALTER TABLE qb_audit_events ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_audit_events ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_format TEXT NOT NULL DEFAULT 'TXT';",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT NOT NULL DEFAULT 0;",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_size_label TEXT NOT NULL DEFAULT '0 B';",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS has_raw_file BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_data BYTEA;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'anonymous';",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_email TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_format TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT NOT NULL DEFAULT 0;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_size_label TEXT NOT NULL DEFAULT '0 B';",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS row_count INT;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS ocr_pages INT NOT NULL DEFAULT 0;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS has_raw_file BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_data BYTEA;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS full_text_preview TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE qb_documents DROP CONSTRAINT IF EXISTS qb_documents_company_id_filename_key;",
+        "CREATE UNIQUE INDEX IF NOT EXISTS qb_documents_company_user_fn_idx ON qb_documents (company_id, user_id, filename);",
+    ]
+    for stmt in ddl_statements:
+        try:
+            conn.execute(text(stmt))
+        except Exception:
+            pass
+    view_statements = [
+        """
+        CREATE OR REPLACE VIEW v_users_overview AS
+        SELECT
+            u.id AS user_id,
+            COALESCE(NULLIF(u.full_name, ''), split_part(u.email, '@', 1)) AS user_name,
+            u.email AS user_email,
+            u.company_id,
+            u.role,
+            u.password_hash,
+            (SELECT COUNT(*) FROM qb_chat_sessions s WHERE s.user_id = u.id) AS total_chats,
+            (SELECT COUNT(*) FROM qb_chats c WHERE c.user_id = u.id) AS total_messages,
+            (SELECT COUNT(*) FROM qb_documents d WHERE d.user_id = u.id) AS uploaded_documents,
+            (SELECT COUNT(*) FROM qb_user_artifacts a WHERE a.user_id = u.id) AS generated_documents,
+            u.created_at
+        FROM qb_users u
+        ORDER BY u.created_at DESC;
+        """,
+        """
+        CREATE OR REPLACE VIEW v_conversations_readable AS
+        SELECT
+            c.id AS message_id,
+            COALESCE(NULLIF(c.user_name, ''), NULLIF(u.full_name, ''), split_part(COALESCE(u.email, ''), '@', 1)) AS user_name,
+            COALESCE(NULLIF(c.user_email, ''), u.email, '') AS user_email,
+            c.company_id,
+            c.thread_id,
+            COALESCE(s.title, c.session_label) AS chat_title,
+            c.route,
+            c.question,
+            c.answer,
+            c.attached_files_json,
+            c.citations_json,
+            c.tokens_used,
+            c.created_at
+        FROM qb_chats c
+        LEFT JOIN qb_users u ON u.id = c.user_id
+        LEFT JOIN qb_chat_sessions s ON s.id = c.thread_id
+        ORDER BY c.id DESC;
+        """,
+        """
+        CREATE OR REPLACE VIEW v_uploaded_documents_readable AS
+        SELECT
+            d.id AS doc_id,
+            COALESCE(NULLIF(d.user_name, ''), NULLIF(u.full_name, ''), split_part(COALESCE(u.email, ''), '@', 1)) AS user_name,
+            COALESCE(NULLIF(d.user_email, ''), u.email, '') AS user_email,
+            d.company_id,
+            d.filename,
+            COALESCE(NULLIF(d.file_format, ''), UPPER(d.file_type)) AS file_format,
+            d.file_size_bytes,
+            COALESCE(NULLIF(d.file_size_label, ''), d.file_size_bytes::TEXT || ' B') AS file_size_label,
+            d.has_raw_file,
+            d.row_count,
+            d.ocr_pages,
+            (SELECT COUNT(*) FROM qb_chunks ch WHERE ch.doc_id = d.id) AS vector_chunks,
+            d.full_text_preview,
+            d.updated_at
+        FROM qb_documents d
+        LEFT JOIN qb_users u ON u.id = d.user_id
+        ORDER BY d.updated_at DESC;
+        """,
+        """
+        CREATE OR REPLACE VIEW v_generated_documents_readable AS
+        SELECT
+            a.id AS artifact_id,
+            COALESCE(NULLIF(a.user_name, ''), NULLIF(u.full_name, ''), split_part(COALESCE(u.email, ''), '@', 1)) AS user_name,
+            COALESCE(NULLIF(a.user_email, ''), u.email, '') AS user_email,
+            a.company_id,
+            a.thread_id,
+            COALESCE(s.title, a.folder_name) AS source_chat,
+            a.filename,
+            a.file_format,
+            a.mime_type,
+            a.file_size_bytes,
+            a.file_size_label,
+            a.has_raw_file,
+            LEFT(a.content_text, 400) AS answer_preview,
+            a.created_at
+        FROM qb_user_artifacts a
+        LEFT JOIN qb_users u ON u.id = a.user_id
+        LEFT JOIN qb_chat_sessions s ON s.id = a.thread_id
+        ORDER BY a.id DESC;
+        """,
+    ]
+    for vstmt in view_statements:
+        try:
+            conn.execute(text(vstmt))
+        except Exception:
+            pass
+    _BOOTSTRAPPED_URIS.add(key)
 
 
 def _bind_rls(conn: Any, company_id: str) -> None:
@@ -43,6 +215,8 @@ def log_audit_event(
     storage_scope: Optional[str] = None,
     latency_ms: int = 0,
     tokens_used: int = 0,
+    user_name: str = "",
+    user_email: str = "",
 ) -> None:
     """Record operational telemetry ONLY (never prompts, SQL rows, or secrets)."""
     cid = (company_id or "default").strip() or "default"
@@ -51,17 +225,21 @@ def log_audit_event(
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
+                _ensure_unified_neon_schema(conn, app_db_uri)
+                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
                 conn.execute(
                     text(
                         """
                         INSERT INTO qb_audit_events
-                            (company_id, user_id, event_type, route, storage_scope, status, latency_ms, tokens_used)
-                        VALUES (:cid, :uid, :etype, :route, :scope, :status, :lat, :tok)
+                            (company_id, user_id, user_name, user_email, event_type, route, storage_scope, status, latency_ms, tokens_used)
+                        VALUES (:cid, :uid, :uname, :uemail, :etype, :route, :scope, :status, :lat, :tok)
                         """
                     ),
                     {
                         "cid": cid,
                         "uid": user_id,
+                        "uname": uname,
+                        "uemail": uemail,
                         "etype": event_type,
                         "route": route,
                         "scope": storage_scope,
@@ -159,6 +337,8 @@ def upsert_chat_session(
     title: str,
     db_fingerprint: str,
     is_db_connected: bool = True,
+    user_name: str = "",
+    user_email: str = "",
 ) -> dict[str, Any]:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
@@ -166,12 +346,16 @@ def upsert_chat_session(
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
+                _ensure_unified_neon_schema(conn, app_db_uri)
+                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
                 conn.execute(
                     text(
                         """
-                        INSERT INTO qb_chat_sessions (id, company_id, user_id, title, db_fingerprint, is_db_connected)
-                        VALUES (:tid, :cid, :uid, :title, :fp, :conn_flag)
+                        INSERT INTO qb_chat_sessions (id, company_id, user_id, user_name, user_email, title, db_fingerprint, is_db_connected)
+                        VALUES (:tid, :cid, :uid, :uname, :uemail, :title, :fp, :conn_flag)
                         ON CONFLICT (id) DO UPDATE SET
+                            user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_chat_sessions.user_name),
+                            user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_chat_sessions.user_email),
                             db_fingerprint = COALESCE(EXCLUDED.db_fingerprint, qb_chat_sessions.db_fingerprint),
                             is_db_connected = EXCLUDED.is_db_connected,
                             last_active_at = NOW()
@@ -181,6 +365,8 @@ def upsert_chat_session(
                         "tid": thread_id,
                         "cid": cid,
                         "uid": user_id,
+                        "uname": uname,
+                        "uemail": uemail,
                         "title": title[:120],
                         "fp": db_fingerprint or None,
                         "conn_flag": is_db_connected,
@@ -270,29 +456,38 @@ def append_chat_message(
     answer: str,
     citations: list[dict[str, Any]] | None = None,
     tokens_used: int = 0,
+    attached_filenames: list[str] | None = None,
+    user_name: str = "",
+    user_email: str = "",
 ) -> None:
     cid = (company_id or "default").strip() or "default"
     cites_json = json.dumps(citations or [])
+    attached_json = json.dumps([f for f in (attached_filenames or []) if f])
     if app_db_uri:
         engine = get_engine(app_db_uri)
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
+                _ensure_unified_neon_schema(conn, app_db_uri)
+                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
                 conn.execute(
                     text(
                         """
                         INSERT INTO qb_chats
-                            (company_id, user_id, thread_id, route, question, answer, citations_json, tokens_used)
-                        VALUES (:cid, :uid, :tid, :route, :q, :a, :cites, :tok)
+                            (company_id, user_id, user_name, user_email, thread_id, route, question, answer, attached_files_json, citations_json, tokens_used)
+                        VALUES (:cid, :uid, :uname, :uemail, :tid, :route, :q, :a, :afiles, :cites, :tok)
                         """
                     ),
                     {
                         "cid": cid,
                         "uid": user_id,
+                        "uname": uname,
+                        "uemail": uemail,
                         "tid": thread_id,
                         "route": route,
                         "q": question,
                         "a": answer,
+                        "afiles": attached_json,
                         "cites": cites_json,
                         "tok": int(tokens_used),
                     },
@@ -384,30 +579,48 @@ def save_user_artifact(
     folder_name: str = "exports",
     mime_type: str = "text/plain",
     thread_id: Optional[str] = None,
+    raw_bytes: bytes | None = None,
+    user_name: str = "",
+    user_email: str = "",
 ) -> dict[str, Any]:
     global _ART_SEQ
     cid = (company_id or "default").strip() or "default"
+    fmt = _format_ext(filename, "TXT")
+    payload_bytes = raw_bytes if raw_bytes is not None else None
+    size_bytes = len(payload_bytes) if payload_bytes is not None else len((content_text or "").encode("utf-8"))
+    size_label = _format_size_label(size_bytes)
+    has_raw = payload_bytes is not None
+
     if app_db_uri:
         engine = get_engine(app_db_uri)
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
+                _ensure_unified_neon_schema(conn, app_db_uri)
+                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
                 art_id = conn.execute(
                     text(
                         """
                         INSERT INTO qb_user_artifacts
-                            (company_id, user_id, thread_id, folder_name, filename, mime_type, content_text)
-                        VALUES (:cid, :uid, :tid, :folder, :fn, :mime, :body)
+                            (company_id, user_id, user_name, user_email, thread_id, folder_name, filename, file_format, mime_type, file_size_bytes, file_size_label, has_raw_file, file_data, content_text)
+                        VALUES (:cid, :uid, :uname, :uemail, :tid, :folder, :fn, :fmt, :mime, :sz, :szl, :has_raw, :fdata, :body)
                         RETURNING id
                         """
                     ),
                     {
                         "cid": cid,
                         "uid": user_id,
+                        "uname": uname,
+                        "uemail": uemail,
                         "tid": thread_id,
                         "folder": folder_name,
                         "fn": filename,
+                        "fmt": fmt,
                         "mime": mime_type,
+                        "sz": size_bytes,
+                        "szl": size_label,
+                        "has_raw": has_raw,
+                        "fdata": payload_bytes,
                         "body": content_text,
                     },
                 ).scalar()
@@ -417,7 +630,11 @@ def save_user_artifact(
                     "thread_id": thread_id,
                     "folder_name": folder_name,
                     "filename": filename,
+                    "file_format": fmt,
                     "mime_type": mime_type,
+                    "file_size_bytes": size_bytes,
+                    "file_size_label": size_label,
+                    "has_raw_file": has_raw,
                     "content_text": content_text,
                 }
         except Exception:
@@ -434,12 +651,17 @@ def save_user_artifact(
             "thread_id": thread_id,
             "folder_name": folder_name,
             "filename": filename,
+            "file_format": fmt,
             "mime_type": mime_type,
+            "file_size_bytes": size_bytes,
+            "file_size_label": size_label,
+            "has_raw_file": has_raw,
+            "file_data": payload_bytes,
             "content_text": content_text,
             "created_at": _now_iso(),
         }
         _MEM_ARTIFACTS.insert(0, item)
-        return dict(item)
+        return {k: v for k, v in item.items() if k != "file_data"}
 
 
 def delete_user_artifact(app_db_uri: str, company_id: str, user_id: str, artifact_id: int) -> bool:
@@ -503,10 +725,15 @@ def load_user_workspace(app_db_uri: str, company_id: str, user_id: str) -> dict[
                     ),
                     {"cid": cid, "uid": user_id},
                 ).fetchall()
+                _ensure_unified_neon_schema(conn, app_db_uri)
                 a_rows = conn.execute(
                     text(
                         """
-                        SELECT id, thread_id, folder_name, filename, mime_type, content_text
+                        SELECT id, thread_id, folder_name, filename, mime_type, content_text,
+                               COALESCE(NULLIF(file_format, ''), UPPER(SPLIT_PART(filename, '.', 2))),
+                               COALESCE(file_size_bytes, 0),
+                               COALESCE(NULLIF(file_size_label, ''), '0 B'),
+                               COALESCE(has_raw_file, FALSE)
                         FROM qb_user_artifacts
                         WHERE company_id = :cid AND user_id = :uid
                         ORDER BY id DESC
@@ -549,6 +776,10 @@ def load_user_workspace(app_db_uri: str, company_id: str, user_id: str) -> dict[
                             "filename": a[3],
                             "mime_type": a[4],
                             "content_text": a[5],
+                            "file_format": a[6] or _format_ext(a[3], "TXT"),
+                            "file_size_bytes": int(a[7] or 0),
+                            "file_size_label": a[8] or _format_size_label(int(a[7] or 0)),
+                            "has_raw_file": bool(a[9]),
                         }
                         for a in a_rows
                     ],
@@ -618,10 +849,11 @@ def get_user_artifact(
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
+                _ensure_unified_neon_schema(conn, app_db_uri)
                 row = conn.execute(
                     text(
                         """
-                        SELECT id, thread_id, folder_name, filename, mime_type, content_text, created_at
+                        SELECT id, thread_id, folder_name, filename, mime_type, content_text, file_data, created_at
                         FROM qb_user_artifacts
                         WHERE id = :aid AND company_id = :cid AND user_id = :uid
                         """
@@ -629,6 +861,7 @@ def get_user_artifact(
                     {"aid": artifact_id, "cid": cid, "uid": user_id},
                 ).fetchone()
                 if row:
+                    raw_blob = bytes(row[6]) if row[6] is not None else None
                     return {
                         "id": int(row[0]),
                         "thread_id": row[1],
@@ -636,7 +869,8 @@ def get_user_artifact(
                         "filename": row[3],
                         "mime_type": row[4],
                         "content_text": row[5],
-                        "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else str(row[6]),
+                        "file_data": raw_blob,
+                        "created_at": row[7].isoformat() if hasattr(row[7], "isoformat") else str(row[7]),
                     }
         except Exception:
             pass
@@ -651,17 +885,7 @@ def get_user_artifact(
 
 
 def _ensure_permanent_docs_schema(conn: Any) -> None:
-    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'anonymous';"))
-    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT NOT NULL DEFAULT 0;"))
-    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS row_count INT;"))
-    conn.execute(text("ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS ocr_pages INT NOT NULL DEFAULT 0;"))
-    conn.execute(text("ALTER TABLE qb_documents DROP CONSTRAINT IF EXISTS qb_documents_company_id_filename_key;"))
-    conn.execute(
-        text(
-            "CREATE UNIQUE INDEX IF NOT EXISTS qb_documents_company_user_fn_idx "
-            "ON qb_documents (company_id, user_id, filename);"
-        )
-    )
+    _ensure_unified_neon_schema(conn)
 
 
 def save_permanent_user_doc(
@@ -676,13 +900,20 @@ def save_permanent_user_doc(
     doc_year: Optional[int] = None,
     row_count: Optional[int] = None,
     ocr_pages: int = 0,
+    raw_bytes: bytes | None = None,
+    user_name: str = "",
+    user_email: str = "",
 ) -> dict[str, Any]:
-    """Persist user's uploaded file & chunks permanently in Neon App DB (qb_documents + qb_chunks)."""
+    """Persist user's uploaded file (raw binary + extracted text + chunks) permanently in Neon App DB."""
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     clean_name = filename.strip()
+    fmt = _format_ext(clean_name, file_type)
+    size_label = _format_size_label(file_size_bytes)
     content_blob = "\n".join(str(c.get("content") or "") for c in chunks)
-    fhash = hashlib.sha256(content_blob.encode("utf-8", errors="ignore")).hexdigest()[:32]
+    preview_text = content_blob[:4000]
+    has_raw = raw_bytes is not None
+    fhash = hashlib.sha256((raw_bytes if raw_bytes is not None else content_blob.encode("utf-8", errors="ignore"))).hexdigest()[:32]
     now_iso = _now_iso()
 
     if app_db_uri:
@@ -700,21 +931,29 @@ def save_permanent_user_doc(
         try:
             with engine.begin() as conn:
                 _bind_rls(conn, cid)
-                _ensure_permanent_docs_schema(conn)
+                _ensure_unified_neon_schema(conn, app_db_uri)
+                uname, uemail = _resolve_user_identity(conn, uid, user_name, user_email)
                 doc_id = conn.execute(
                     text(
                         """
                         INSERT INTO qb_documents
-                            (company_id, user_id, filename, file_type, file_hash, category, doc_year, file_size_bytes, row_count, ocr_pages, updated_at)
-                        VALUES (:cid, :uid, :fn, :ft, :fh, :cat, :dy, :sz, :rc, :ocr, NOW())
+                            (company_id, user_id, user_name, user_email, filename, file_type, file_format, file_hash, category, doc_year, file_size_bytes, file_size_label, row_count, ocr_pages, has_raw_file, file_data, full_text_preview, updated_at)
+                        VALUES (:cid, :uid, :uname, :uemail, :fn, :ft, :fmt, :fh, :cat, :dy, :sz, :szl, :rc, :ocr, :has_raw, :fdata, :preview, NOW())
                         ON CONFLICT (company_id, user_id, filename) DO UPDATE SET
+                            user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_documents.user_name),
+                            user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_documents.user_email),
                             file_type = EXCLUDED.file_type,
+                            file_format = EXCLUDED.file_format,
                             file_hash = EXCLUDED.file_hash,
                             category = EXCLUDED.category,
                             doc_year = EXCLUDED.doc_year,
                             file_size_bytes = EXCLUDED.file_size_bytes,
+                            file_size_label = EXCLUDED.file_size_label,
                             row_count = EXCLUDED.row_count,
                             ocr_pages = EXCLUDED.ocr_pages,
+                            has_raw_file = EXCLUDED.has_raw_file,
+                            file_data = COALESCE(EXCLUDED.file_data, qb_documents.file_data),
+                            full_text_preview = EXCLUDED.full_text_preview,
                             updated_at = NOW()
                         RETURNING id
                         """
@@ -722,14 +961,21 @@ def save_permanent_user_doc(
                     {
                         "cid": cid,
                         "uid": uid,
+                        "uname": uname,
+                        "uemail": uemail,
                         "fn": clean_name,
                         "ft": file_type,
+                        "fmt": fmt,
                         "fh": fhash,
                         "cat": category,
                         "dy": doc_year,
                         "sz": int(file_size_bytes),
+                        "szl": size_label,
                         "rc": row_count,
                         "ocr": int(ocr_pages),
+                        "has_raw": has_raw,
+                        "fdata": raw_bytes,
+                        "preview": preview_text,
                     },
                 ).scalar()
 
@@ -906,6 +1152,43 @@ def delete_permanent_user_doc(app_db_uri: str, company_id: str, user_id: str, fi
 
     with _MEM_LOCK:
         return _MEM_DOCS.pop((cid, uid, filename), None) is not None
+
+
+def delete_permanent_user_docs_batch(
+    app_db_uri: str,
+    company_id: str,
+    user_id: str,
+    filenames: list[str],
+) -> list[str]:
+    """Delete one or more permanently stored user documents atomically."""
+    cid = (company_id or "default").strip() or "default"
+    uid = str(user_id or "anonymous")
+    clean = [f.strip() for f in (filenames or []) if (f or "").strip()]
+    if not clean:
+        return []
+    if app_db_uri:
+        engine = get_engine(app_db_uri)
+        try:
+            with engine.begin() as conn:
+                _bind_rls(conn, cid)
+                rows = conn.execute(
+                    text(
+                        "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = ANY(:fns) RETURNING filename"
+                    ),
+                    {"cid": cid, "uid": uid, "fns": clean},
+                ).fetchall()
+                return [str(r[0]) for r in rows]
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+
+    removed: list[str] = []
+    with _MEM_LOCK:
+        for fn in clean:
+            if _MEM_DOCS.pop((cid, uid, fn), None) is not None:
+                removed.append(fn)
+    return removed
 
 
 def search_permanent_user_docs(

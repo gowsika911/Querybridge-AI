@@ -452,3 +452,78 @@ def test_registered_username_permanent_app_db_files_and_pdf_excel_downloads():
         assert del_doc.status_code == 200
         assert del_doc.json()["kind"] == "app_db"
 
+
+def test_all_formats_export_raw_bytes_and_batch_delete():
+    from dataclasses import replace
+    from backend.core.config import settings
+    from backend.core.workspace_store import clear_workspace_for_tests
+
+    clear_workspace_for_tests()
+    clear_vault_for_tests()
+
+    with (
+        patch("backend.main.settings", replace(settings, app_db_url="")),
+        patch("backend.core.auth._resolve_auth_db_uri", return_value=None),
+    ):
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "lakshmanan_batch@querybridge.test",
+                "password": "StrongPassword!123",
+                "name": "Lakshmanan Batch",
+                "company_id": "cmp_batch",
+            },
+        )
+        assert reg.status_code == 200
+        auth_h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        # Uploading with storage_scope=neon forces Neon permanent storage even if db_uri is set
+        for fname, raw in [
+            ("Doc_A.csv", b"col1,col2\nalpha,10\n"),
+            ("Doc_B.csv", b"col1,col2\nbeta,20\n"),
+        ]:
+            up = client.post(
+                "/api/upload-file",
+                headers=auth_h,
+                data={"storage_scope": "neon", "db_uri": "postgresql://ro:pw@db.example.com:5432/app"},
+                files={"file": (fname, raw, "text/csv")},
+            )
+            assert up.status_code == 200
+            assert up.json()["storage"] == "app_db"
+
+        # Save & download ALL 5 formats (PDF, XLSX, DOCX, CSV, MD)
+        cases = [
+            ("Report.pdf", "| item | val |\n| --- | --- |\n| X | 100 |", b"%PDF", "PDF"),
+            ("Sheet.xlsx", "| item | val |\n| --- | --- |\n| X | 100 |", b"PK", "XLSX"),
+            ("Brief.docx", "Summary paragraph for Word document.", b"PK", "DOCX"),
+            ("Table.csv", "| item | val |\n| --- | --- |\n| X | 100 |", b"item,val", "CSV"),
+            ("Notes.md", "# Report\n\nKey takeaway here.", b"# Report", "MD"),
+        ]
+        for fname, body, magic, expected_fmt in cases:
+            saved = client.post(
+                "/api/artifacts",
+                headers=auth_h,
+                json={"filename": fname, "content_text": body},
+            )
+            assert saved.status_code == 200
+            s_json = saved.json()
+            assert s_json["file_format"] == expected_fmt
+            assert s_json["has_raw_file"] is True
+            dl = client.get(f"/api/artifacts/{s_json['id']}/download", headers=auth_h)
+            assert dl.status_code == 200
+            assert dl.content.startswith(magic)
+
+        # Batch delete both uploaded files cleanly
+        bdel = client.post(
+            "/api/files/batch-delete",
+            headers=auth_h,
+            json={"filenames": ["Doc_A.csv", "Doc_B.csv"]},
+        )
+        assert bdel.status_code == 200
+        assert set(bdel.json()["deleted"]) == {"Doc_A.csv", "Doc_B.csv"}
+
+        after = client.get("/api/files", headers=auth_h)
+        assert after.status_code == 200
+        assert after.json()["documents"] == []
+
+
