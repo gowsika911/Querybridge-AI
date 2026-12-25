@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -54,10 +54,13 @@ function SetupPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [connection, setConnection] = useState(null)
+  const modelsAbortRef = useRef(null)
 
   async function fetchAvailableModels(targetProvider, targetKey) {
     const trimmedKey = (targetKey || '').trim()
+    modelsAbortRef.current?.abort()
     if (!trimmedKey || trimmedKey.length < 8) {
+      modelsAbortRef.current = null
       setModels([])
       setSelectedModel('')
       setModelsStatus('')
@@ -65,15 +68,21 @@ function SetupPage() {
       return
     }
 
+    const controller = new AbortController()
+    modelsAbortRef.current = controller
     setModelsLoading(true)
     setModelsError('')
     setModelsStatus('Checking live models for your API key...')
     try {
-      const res = await api.post('/api/models', {
-        llm_provider: targetProvider,
-        api_key: trimmedKey,
-        verify: true,
-      })
+      const res = await api.post(
+        '/api/models',
+        {
+          llm_provider: targetProvider,
+          api_key: trimmedKey,
+          verify: true,
+        },
+        { signal: controller.signal }
+      )
       const list = Array.isArray(res.data?.models) ? res.data.models : []
       setModels(list)
       const preferred =
@@ -83,15 +92,21 @@ function SetupPage() {
         setModelsStatus(`${list.length} active model(s) loaded for ${targetProvider.toUpperCase()}`)
       } else {
         setModelsStatus('')
-        setModelsError('No active models returned for this API key.')
+        setModelsError('No active working models found for this API key right now.')
       }
     } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
+        return
+      }
       setModels([])
       setSelectedModel('')
       setModelsStatus('')
       setModelsError(formatApiError(err, 'Could not verify models for this API key.'))
     } finally {
-      setModelsLoading(false)
+      if (modelsAbortRef.current === controller) {
+        modelsAbortRef.current = null
+        setModelsLoading(false)
+      }
     }
   }
 

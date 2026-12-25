@@ -84,7 +84,20 @@ def _probe_gemini_model(client: genai.Client, model_id: str) -> tuple[str, str]:
             return ("unavailable", "429_quota")
         if "api_key_invalid" in msg or "api key not valid" in msg or "403" in msg or "401" in msg:
             raise ValueError("Invalid Gemini API key.") from exc
-        return ("busy", "transient")
+        if "503" in msg or "504" in msg or "unavailable" in msg or "deadline" in msg or "timeout" in msg:
+            return ("busy", "transient")
+        return ("unavailable", "unsupported")
+
+
+_GEMINI_NON_CHAT_MARKERS = (
+    "image",
+    "nano-banana",
+    "tts",
+    "lyria",
+    "deep-research",
+    "antigravity-preview",
+    "embedding",
+)
 
 
 def list_provider_models(
@@ -99,7 +112,8 @@ def list_provider_models(
         raise ValueError("API key is required to list available models.")
 
     if p == "gemini":
-        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=5_000))
+        # Google Gemini API rejects deadlines under 10s with 400 INVALID_ARGUMENT.
+        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=12_000))
         try:
             raw_models = list(client.models.list())
         except Exception as exc:
@@ -112,11 +126,11 @@ def list_provider_models(
         for m in raw_models:
             actions = getattr(m, "supported_actions", None) or []
             name = (getattr(m, "name", "") or "").replace("models/", "")
+            low = name.lower()
             if (
                 "generateContent" in actions
-                and "gemini" in name.lower()
-                and "image" not in name.lower()
-                and "nano-banana" not in name.lower()
+                and "gemini" in low
+                and not any(marker in low for marker in _GEMINI_NON_CHAT_MARKERS)
             ):
                 candidates.append(
                     {
@@ -135,12 +149,11 @@ def list_provider_models(
         preferred_order = {
             "gemini-3.5-flash-lite": 0,
             "gemini-3.1-flash-lite": 1,
-            "gemini-3.5-flash": 2,
-            "gemini-4-helium": 3,
-            "gemini-helium": 4,
+            "gemini-helium": 2,
+            "gemini-3.5-flash": 3,
+            "gemini-4-helium": 4,
         }
         verified_ok: list[dict[str, str]] = []
-        non_dead: list[dict[str, str]] = []
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             futs = {pool.submit(_probe_gemini_model, client, c["id"]): c for c in candidates}
@@ -149,15 +162,12 @@ def list_provider_models(
                 status, _ = fut.result()
                 if status == "ok":
                     verified_ok.append({"id": c["id"], "label": c["label"], "status": "verified"})
-                elif status == "busy":
-                    non_dead.append({"id": c["id"], "label": f"{c['label']} (High demand)", "status": "busy"})
 
-        chosen = verified_ok if verified_ok else non_dead
-        chosen.sort(key=lambda item: (preferred_order.get(item["id"], 99), item["id"]))
+        verified_ok.sort(key=lambda item: (preferred_order.get(item["id"], 99), item["id"]))
         return {
             "provider": "gemini",
-            "models": chosen,
-            "default_model": chosen[0]["id"] if chosen else "",
+            "models": verified_ok,
+            "default_model": verified_ok[0]["id"] if verified_ok else "",
         }
 
     if p in {"groq", "llama"}:

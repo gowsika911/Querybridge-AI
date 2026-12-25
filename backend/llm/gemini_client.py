@@ -18,9 +18,9 @@ class GeminiClient(BaseLLMClient):
     _FALLBACK_MODELS = (
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-helium",
         "gemini-3.5-flash",
         "gemini-4-helium",
-        "gemini-helium",
     )
 
     def __init__(
@@ -31,7 +31,7 @@ class GeminiClient(BaseLLMClient):
         if not (api_key or "").strip():
             raise ValueError("Gemini API key is required.")
 
-        timeout_ms = max(5000, int(settings.llm_timeout_seconds * 1000))
+        timeout_ms = max(10_000, int(settings.llm_timeout_seconds * 1000))
         self._client = genai.Client(
             api_key=api_key.strip(),
             http_options=types.HttpOptions(timeout=timeout_ms),
@@ -60,8 +60,10 @@ class GeminiClient(BaseLLMClient):
                 break
             except Exception as exc:
                 last_exc = exc
-                msg = str(exc)
-                if "404" in msg or "NOT_FOUND" in msg or "no longer available" in msg.lower():
+                low = str(exc).lower()
+                if any(tok in low for tok in ("api_key_invalid", "api key not valid", "401", "403", "429", "resource_exhausted", "quota")):
+                    raise
+                if any(tok in low for tok in ("404", "not_found", "no longer available", "503", "unavailable", "504", "deadline", "timed out", "timeout")):
                     continue
                 raise
 

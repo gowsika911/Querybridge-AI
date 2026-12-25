@@ -705,5 +705,39 @@ def test_multiturn_conversation_context_style_guide_and_llm_error_mapping():
             assert r504.status_code == 504
 
 
+def test_gemini_client_falls_back_on_503_504_and_probe_uses_12s_deadline():
+    captured_timeouts: list[int | None] = []
+
+    def fake_client(**kwargs):
+        opts = kwargs.get("http_options")
+        captured_timeouts.append(getattr(opts, "timeout", None))
+        mc = MagicMock()
+        mc.models.list.return_value = [
+            SimpleNamespace(name="models/gemini-3.5-flash-lite", display_name="Flash Lite", supported_actions=["generateContent"]),
+            SimpleNamespace(name="models/gemini-3.8-flash", display_name="3.8 Flash", supported_actions=["generateContent"]),
+        ]
+
+        def gen(model: str, contents: str, config=None):
+            if model == "gemini-3.8-flash":
+                raise RuntimeError("503 UNAVAILABLE")
+            return SimpleNamespace(text="OK", usage_metadata=SimpleNamespace(total_token_count=9))
+
+        mc.models.generate_content.side_effect = gen
+        return mc
+
+    with patch("backend.llm.openai_client.genai.Client", side_effect=fake_client):
+        res = list_provider_models("gemini", "AQ.test_key_1234", verify=True)
+
+    assert captured_timeouts[0] is not None and captured_timeouts[0] >= 10_000
+    assert [m["id"] for m in res["models"]] == ["gemini-3.5-flash-lite"]
+
+    with patch("backend.llm.gemini_client.genai.Client", side_effect=fake_client):
+        gc = GeminiClient("AQ.test_key_1234", model="gemini-3.8-flash")
+        out = gc.generate("sys", "hi")
+    assert out["text"] == "OK"
+    assert gc._model == "gemini-3.5-flash-lite"
+
+
+
 
 
