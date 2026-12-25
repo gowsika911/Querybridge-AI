@@ -558,6 +558,7 @@ def append_chat_message(
                 "route": route,
                 "question": question,
                 "answer": answer,
+                "attached_files": list(attached_filenames or []),
                 "citations": citations or [],
                 "tokens_used": int(tokens_used),
                 "created_at": _now_iso(),
@@ -571,8 +572,8 @@ def get_recent_thread_messages(
     user_id: str,
     thread_id: str,
     limit: int = 6,
-) -> list[dict[str, str]]:
-    """Return the last N chronological Q/A turns for multi-turn conversation context."""
+) -> list[dict[str, Any]]:
+    """Return the last N chronological Q/A turns (plus attached_files) for multi-turn context."""
     if not thread_id:
         return []
     cid = (company_id or "default").strip() or "default"
@@ -582,7 +583,7 @@ def get_recent_thread_messages(
             rows = conn.execute(
                 text(
                     """
-                    SELECT question, answer
+                    SELECT question, answer, COALESCE(attached_files_json, '[]')
                     FROM qb_chats
                     WHERE company_id = :cid AND user_id = :uid AND thread_id = :tid
                     ORDER BY id DESC
@@ -592,7 +593,20 @@ def get_recent_thread_messages(
                 {"cid": cid, "uid": user_id, "tid": thread_id, "lim": safe_limit},
             ).fetchall()
         ordered = list(reversed(rows))
-        return [{"question": str(r[0] or ""), "answer": str(r[1] or "")} for r in ordered]
+        out: list[dict[str, Any]] = []
+        for r in ordered:
+            try:
+                afiles = json.loads(r[2] or "[]")
+            except Exception:
+                afiles = []
+            out.append(
+                {
+                    "question": str(r[0] or ""),
+                    "answer": str(r[1] or ""),
+                    "attached_files": afiles if isinstance(afiles, list) else [],
+                }
+            )
+        return out
 
     with _MEM_LOCK:
         matches = [
@@ -601,7 +615,11 @@ def get_recent_thread_messages(
             if c["company_id"] == cid and c["user_id"] == user_id and c["thread_id"] == thread_id
         ]
     return [
-        {"question": str(m.get("question") or ""), "answer": str(m.get("answer") or "")}
+        {
+            "question": str(m.get("question") or ""),
+            "answer": str(m.get("answer") or ""),
+            "attached_files": list(m.get("attached_files") or []),
+        }
         for m in matches[-safe_limit:]
     ]
 
@@ -1101,45 +1119,46 @@ def save_permanent_user_doc(
                 delete_from_r2(str(old_r2_row[0]))
 
             conn.execute(text("DELETE FROM qb_chunks WHERE doc_id = :did"), {"did": doc_id})
+            rows_with_vec: list[dict[str, Any]] = []
+            rows_no_vec: list[dict[str, Any]] = []
             for idx, ch in enumerate(chunks):
-                vec_str = (
-                    "[" + ",".join(f"{float(v):.6f}" for v in embeddings[idx]) + "]"
-                    if embeddings and idx < len(embeddings)
-                    else None
-                )
-                if vec_str is not None:
-                    conn.execute(
-                        text(
-                            """
-                            INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content, embedding)
-                            VALUES (:cid, :did, :pg, :cidx, :txt, CAST(:vec AS vector))
-                            """
-                        ),
+                base_row = {
+                    "cid": cid,
+                    "did": doc_id,
+                    "pg": int(ch.get("page_number") or 1),
+                    "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
+                    "txt": str(ch.get("content") or ""),
+                }
+                if embeddings and idx < len(embeddings):
+                    rows_with_vec.append(
                         {
-                            "cid": cid,
-                            "did": doc_id,
-                            "pg": int(ch.get("page_number") or 1),
-                            "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
-                            "txt": str(ch.get("content") or ""),
-                            "vec": vec_str,
-                        },
+                            **base_row,
+                            "vec": "[" + ",".join(f"{float(v):.6f}" for v in embeddings[idx]) + "]",
+                        }
                     )
                 else:
-                    conn.execute(
-                        text(
-                            """
-                            INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content)
-                            VALUES (:cid, :did, :pg, :cidx, :txt)
-                            """
-                        ),
-                        {
-                            "cid": cid,
-                            "did": doc_id,
-                            "pg": int(ch.get("page_number") or 1),
-                            "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
-                            "txt": str(ch.get("content") or ""),
-                        },
-                    )
+                    rows_no_vec.append(base_row)
+
+            if rows_with_vec:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content, embedding)
+                        VALUES (:cid, :did, :pg, :cidx, :txt, CAST(:vec AS vector))
+                        """
+                    ),
+                    rows_with_vec,
+                )
+            if rows_no_vec:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content)
+                        VALUES (:cid, :did, :pg, :cidx, :txt)
+                        """
+                    ),
+                    rows_no_vec,
+                )
         return {
             "filename": clean_name,
             "file_type": file_type,
@@ -1298,30 +1317,25 @@ def delete_permanent_user_docs_batch(
     return removed
 
 
+_SMALL_DOC_FAST_PATH_CHARS = 28_000
+_SMALL_DOC_FAST_PATH_MAX_CHUNKS = 35
+
+
 def search_permanent_user_docs(
     app_db_uri: str,
     company_id: str,
     user_id: str,
     query: str,
     filenames: list[str] | None = None,
-    top_k: int = 6,
+    top_k: int = 8,
 ) -> list[dict[str, Any]]:
-    """Retrieve matching chunks using pgvector HNSW index first, with lexical/FTS fallback."""
+    """Retrieve full small/medium docs cleanly (fast path) or top-K HNSW + lexical chunks."""
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     clean_files = [f.strip() for f in (filenames or []) if (f or "").strip()]
     candidates: list[dict[str, Any]] = []
 
     if app_db_uri:
-        q_vec_str: str | None = None
-        try:
-            from backend.rag.embedder import embed_query
-
-            q_vec = embed_query(query)
-            q_vec_str = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
-        except Exception:
-            q_vec_str = None
-
         with _app_db_conn(app_db_uri, cid) as conn:
             exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
             if not exists:
@@ -1331,6 +1345,47 @@ def search_permanent_user_docs(
             params: dict[str, Any] = {"cid": cid, "uid": uid, "q": query or ""}
             if clean_files:
                 params["fns"] = clean_files
+
+            # Small-Document Fast Path: return ALL chunks in exact page/row order for complete extraction.
+            stats_sql = f"""
+                SELECT COUNT(c.id) AS cnt, COALESCE(SUM(LENGTH(c.content)), 0) AS chars
+                FROM qb_chunks c
+                JOIN qb_documents d ON d.id = c.doc_id
+                WHERE d.company_id = :cid AND d.user_id = :uid
+                  {file_filter}
+            """
+            stats_row = conn.execute(text(stats_sql), params).fetchone()
+            chunk_cnt = int(stats_row[0] or 0) if stats_row else 0
+            total_chars = int(stats_row[1] or 0) if stats_row else 0
+            if 0 < chunk_cnt <= _SMALL_DOC_FAST_PATH_MAX_CHUNKS and total_chars <= _SMALL_DOC_FAST_PATH_CHARS:
+                full_sql = f"""
+                    SELECT d.filename, c.page_number, c.chunk_index, c.content
+                    FROM qb_chunks c
+                    JOIN qb_documents d ON d.id = c.doc_id
+                    WHERE d.company_id = :cid AND d.user_id = :uid
+                      {file_filter}
+                    ORDER BY d.filename ASC, c.page_number ASC, c.chunk_index ASC, c.id ASC
+                """
+                full_rows = conn.execute(text(full_sql), params).fetchall()
+                return [
+                    {
+                        "filename": r[0],
+                        "page_number": int(r[1] or 1),
+                        "chunk_index": int(r[2] or 0),
+                        "content": r[3],
+                        "rrf_score": 1.0,
+                    }
+                    for r in full_rows
+                ]
+
+            q_vec_str: str | None = None
+            try:
+                from backend.rag.embedder import embed_query
+
+                q_vec = embed_query(query)
+                q_vec_str = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
+            except Exception:
+                q_vec_str = None
 
             rows = []
             if q_vec_str is not None:
@@ -1394,6 +1449,18 @@ def search_permanent_user_docs(
                 for ch in doc.get("chunks") or []:
                     candidates.append({**ch, "vec_sim": 0.0})
 
+        if candidates:
+            total_chars = sum(len(str(ch.get("content") or "")) for ch in candidates)
+            if len(candidates) <= _SMALL_DOC_FAST_PATH_MAX_CHUNKS and total_chars <= _SMALL_DOC_FAST_PATH_CHARS:
+                candidates.sort(
+                    key=lambda ch: (
+                        str(ch.get("filename") or ""),
+                        int(ch.get("page_number") or 1),
+                        int(ch.get("chunk_index") or 0),
+                    )
+                )
+                return [{**ch, "rrf_score": 1.0} for ch in candidates]
+
     if not candidates:
         return []
 
@@ -1409,4 +1476,13 @@ def search_permanent_user_docs(
         scored.append((combined, -idx, {**ch, "rrf_score": round(combined, 4)}))
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return [item[2] for item in scored[:top_k]]
+    selected = [item[2] for item in scored[:top_k]]
+    # Preserve natural document order when presenting selected chunks to the LLM.
+    selected.sort(
+        key=lambda ch: (
+            str(ch.get("filename") or ""),
+            int(ch.get("page_number") or 1),
+            int(ch.get("chunk_index") or 0),
+        )
+    )
+    return selected

@@ -424,22 +424,38 @@ export function WorkspaceProvider({ children }) {
     chatAbortRef.current = controller
     setIsSending(true)
 
+    const buildChatPayload = (activeTok) => ({
+      question: question.trim(),
+      thread_id: targetId,
+      db_uri: activeTok ? null : dbUri || null,
+      live_db_uri: activeTok ? null : liveDbUri || null,
+      llm_provider: provider,
+      llm_model: llmModel || null,
+      api_key: activeTok ? null : apiKey || null,
+      attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
+    })
+
     const postChatWithToken = async (activeTok) => {
       const headers = activeTok ? { 'X-Session-Token': activeTok } : undefined
-      return api.post(
-        '/api/chat',
-        {
-          question: question.trim(),
-          thread_id: targetId,
-          db_uri: activeTok ? null : dbUri || null,
-          live_db_uri: activeTok ? null : liveDbUri || null,
-          llm_provider: provider,
-          llm_model: llmModel || null,
-          api_key: activeTok ? null : apiKey || null,
-          attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
-        },
-        { headers, signal: controller.signal }
-      )
+      return api.post('/api/chat', buildChatPayload(activeTok), {
+        headers,
+        signal: controller.signal,
+      })
+    }
+
+    const streamChatWithToken = async (activeTok) => {
+      const baseUrl = String(api.defaults.baseURL || '').replace(/\/$/, '')
+      const headers = { 'Content-Type': 'application/json' }
+      const jwt = sessionStorage.getItem('access_token')
+      if (jwt) headers.Authorization = `Bearer ${jwt}`
+      if (activeTok) headers['X-Session-Token'] = activeTok
+
+      return fetch(`${baseUrl}/api/chat/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildChatPayload(activeTok)),
+        signal: controller.signal,
+      })
     }
 
     const clearStaleSession = () => {
@@ -494,66 +510,192 @@ export function WorkspaceProvider({ children }) {
       }
     }
 
+    const buildReplyFromPayload = (data) => {
+      const hasSqlRows = Boolean(data.rows?.length)
+      const chunks = !hasSqlRows && Array.isArray(data.chunks) ? data.chunks : []
+      const citationsList = Array.isArray(data.citations) ? data.citations : []
+      const citeSummary = formatGroupedCitations(citationsList)
+      const statChips = buildStatChips({
+        route: data.route,
+        rowCount: hasSqlRows ? data.rows.length : 0,
+        citationCount: citationsList.length,
+        tokensUsed: data.tokens_used || 0,
+      })
+      return {
+        role: 'a',
+        route: data.route || 'HYBRID',
+        cite: citeSummary || (hasSupabase || hasLiveDb ? 'Connected Workspace' : 'AI Session'),
+        text: data.answer || '',
+        stats: statChips,
+        columns: hasSqlRows ? Object.keys(data.rows[0]) : undefined,
+        rows: hasSqlRows ? data.rows.map((r) => Object.values(r).map(String)) : undefined,
+        excerpts: chunks.length
+          ? chunks.map((c) => ({
+              file: String(c.filename || 'document'),
+              page: `p.${c.page_number ?? 1}`,
+              text: String(c.content || '').trim().slice(0, 240),
+            }))
+          : undefined,
+        sql: data.sql_used || undefined,
+      }
+    }
+
     let reply
+    let streamedReplyInserted = false
     try {
-      let res
-      try {
-        res = await postChatWithToken(sessionToken)
-      } catch (firstErr) {
-        const st = firstErr?.response?.status
-        const detail = String(firstErr?.response?.data?.detail?.message || firstErr?.response?.data?.detail || '').toLowerCase()
-        if ((st === 403 || st === 401 || st === 409) && (detail.includes('session expired') || detail.includes('invalid') || detail.includes('connect your database'))) {
+      let activeTok = sessionToken
+      let streamResp = await streamChatWithToken(activeTok)
+
+      if (streamResp.status === 401 || streamResp.status === 403 || streamResp.status === 409) {
+        let errJson = null
+        try {
+          errJson = await streamResp.json()
+        } catch {
+          errJson = null
+        }
+        const detail = String(errJson?.detail?.message || errJson?.detail || '').toLowerCase()
+        if (detail.includes('session expired') || detail.includes('invalid') || detail.includes('connect your database')) {
           const freshTok = await tryAutoReconnect()
           if (freshTok) {
-            res = await postChatWithToken(freshTok)
+            activeTok = freshTok
+            streamResp = await streamChatWithToken(freshTok)
           } else {
             clearStaleSession()
-            throw firstErr
+            const err = new Error(errJson?.detail?.message || errJson?.detail || 'Session expired')
+            err.response = { status: streamResp.status, data: errJson }
+            throw err
           }
         } else {
-          throw firstErr
+          const err = new Error(errJson?.detail?.message || errJson?.detail || 'Request blocked')
+          err.response = { status: streamResp.status, data: errJson }
+          throw err
         }
       }
 
-      if (res.data?.answer) {
-        const backendTid = res.data.thread_id
-        if (backendTid && backendTid !== targetId) {
-          setThreads((prev) =>
-            prev.map((t) => (t.id === targetId ? { ...t, id: backendTid } : t))
-          )
-          setActiveThreadId(backendTid)
-          targetId = backendTid
+      if (streamResp.ok && streamResp.body) {
+        const reader = streamResp.body.getReader()
+        const decoder = new TextDecoder()
+        let sseBuffer = ''
+        let metaData = {}
+        let accumulatedText = ''
+
+        const processFrame = (frameText) => {
+          const dataLines = frameText
+            .split(/\r?\n/)
+            .filter((ln) => ln.startsWith('data:'))
+            .map((ln) => ln.slice(5).trim())
+          if (!dataLines.length) return
+          const rawJson = dataLines.join('\n')
+          let ev
+          try {
+            ev = JSON.parse(rawJson)
+          } catch {
+            return
+          }
+
+          if (ev.type === 'meta') {
+            metaData = ev
+            if (ev.thread_id && ev.thread_id !== targetId) {
+              const prevId = targetId
+              targetId = ev.thread_id
+              setThreads((prev) =>
+                prev.map((t) => (t.id === prevId ? { ...t, id: ev.thread_id } : t))
+              )
+              setActiveThreadId(ev.thread_id)
+            }
+          } else if (ev.type === 'delta' && ev.text) {
+            accumulatedText += ev.text
+            const partialReply = {
+              ...buildReplyFromPayload({ ...metaData, answer: accumulatedText, tokens_used: 0 }),
+              streaming: true,
+            }
+            if (!streamedReplyInserted) {
+              streamedReplyInserted = true
+              setThreads((prev) =>
+                prev.map((t) => (t.id === targetId ? { ...t, messages: [...t.messages, partialReply] } : t))
+              )
+            } else {
+              setThreads((prev) =>
+                prev.map((t) => {
+                  if (t.id !== targetId || !t.messages.length) return t
+                  const nextMsgs = t.messages.with(-1, partialReply)
+                  return { ...t, messages: nextMsgs }
+                })
+              )
+            }
+          } else if (ev.type === 'done') {
+            if (ev.thread_id && ev.thread_id !== targetId) {
+              const prevId = targetId
+              targetId = ev.thread_id
+              setThreads((prev) =>
+                prev.map((t) => (t.id === prevId ? { ...t, id: ev.thread_id } : t))
+              )
+              setActiveThreadId(ev.thread_id)
+            }
+            const finalReply = buildReplyFromPayload({
+              ...metaData,
+              answer: accumulatedText,
+              tokens_used: ev.tokens_used || 0,
+            })
+            if (streamedReplyInserted) {
+              setThreads((prev) =>
+                prev.map((t) => {
+                  if (t.id !== targetId || !t.messages.length) return t
+                  return { ...t, messages: t.messages.with(-1, finalReply) }
+                })
+              )
+            } else {
+              reply = finalReply
+            }
+          } else if (ev.type === 'error') {
+            const err = new Error(ev.detail || 'Streaming error')
+            err.response = { status: ev.status || 502, data: { detail: ev.detail } }
+            throw err
+          }
         }
-        const hasSqlRows = Boolean(res.data.rows?.length)
-        const chunks = !hasSqlRows && Array.isArray(res.data.chunks) ? res.data.chunks : []
-        const citationsList = Array.isArray(res.data.citations) ? res.data.citations : []
-        const citeSummary = formatGroupedCitations(citationsList)
-        const statChips = buildStatChips({
-          route: res.data.route,
-          rowCount: hasSqlRows ? res.data.rows.length : 0,
-          citationCount: citationsList.length,
-          tokensUsed: res.data.tokens_used,
-        })
-        reply = {
-          role: 'a',
-          route: res.data.route || 'HYBRID',
-          cite: citeSummary || (hasSupabase || hasLiveDb ? 'Connected Workspace' : 'AI Session'),
-          text: res.data.answer,
-          stats: statChips,
-          columns: hasSqlRows ? Object.keys(res.data.rows[0]) : undefined,
-          rows: hasSqlRows ? res.data.rows.map((r) => Object.values(r).map(String)) : undefined,
-          excerpts: chunks.length
-            ? chunks.map((c) => ({
-                file: String(c.filename || 'document'),
-                page: `p.${c.page_number ?? 1}`,
-                text: String(c.content || '').trim().slice(0, 240),
-              }))
-            : undefined,
-          sql: res.data.sql_used || undefined,
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (value) {
+            sseBuffer += decoder.decode(value, { stream: true })
+            const frames = sseBuffer.split(/\r?\n\r?\n/)
+            sseBuffer = frames.pop() ?? ''
+            for (const frame of frames) {
+              processFrame(frame)
+            }
+          }
+          if (done) break
         }
+        sseBuffer += decoder.decode()
+        if (sseBuffer.trim()) {
+          processFrame(sseBuffer)
+        }
+      } else if (streamResp.status === 404 || !streamResp.body) {
+        const res = await postChatWithToken(activeTok)
+        if (res.data?.answer) {
+          const backendTid = res.data.thread_id
+          if (backendTid && backendTid !== targetId) {
+            setThreads((prev) =>
+              prev.map((t) => (t.id === targetId ? { ...t, id: backendTid } : t))
+            )
+            setActiveThreadId(backendTid)
+            targetId = backendTid
+          }
+          reply = buildReplyFromPayload(res.data)
+        }
+      } else {
+        let errJson = null
+        try {
+          errJson = await streamResp.json()
+        } catch {
+          errJson = null
+        }
+        const err = new Error(errJson?.detail?.message || errJson?.detail || 'Failed to query backend chat endpoint.')
+        err.response = { status: streamResp.status, data: errJson }
+        throw err
       }
     } catch (err) {
-      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
         return
       }
       const st = err?.response?.status
@@ -577,7 +719,13 @@ export function WorkspaceProvider({ children }) {
 
     if (reply) {
       setThreads((prev) =>
-        prev.map((t) => (t.id === targetId ? { ...t, messages: [...t.messages, reply] } : t))
+        prev.map((t) => {
+          if (t.id !== targetId) return t
+          if (streamedReplyInserted && t.messages.at(-1)?.streaming) {
+            return { ...t, messages: t.messages.with(-1, reply) }
+          }
+          return { ...t, messages: [...t.messages, reply] }
+        })
       )
     }
   }

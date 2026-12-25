@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
+import os
+import time
+from typing import Any, Iterator
 
 import httpx
 from google import genai
@@ -42,16 +44,34 @@ class OpenAICompatibleClient(BaseLLMClient):
         self,
         system_prompt: str,
         user_prompt: str,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
     ) -> dict[str, Any]:
+        last_exc: Exception | None = None
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = self._client.chat.completions.create(
+                    model=self._model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                )
+                break
+            except Exception as exc:
+                last_exc = exc
+                low = str(exc).lower()
+                if attempt == 0 and any(tok in low for tok in ("429", "rate limit", "503", "timeout")):
+                    if not os.getenv("PYTEST_CURRENT_TEST"):
+                        time.sleep(0.9)
+                    continue
+                raise
 
-        resp = self._client.chat.completions.create(
-            model=self._model,
-            temperature=0.1,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
+        if resp is None:
+            raise last_exc or RuntimeError("OpenAI-compatible request failed.")
 
         text = (
             resp.choices[0].message.content or ""
@@ -69,6 +89,34 @@ class OpenAICompatibleClient(BaseLLMClient):
             "text": text,
             "tokens_used": tokens,
         }
+
+    def generate_stream(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield incremental OpenAI/Groq text deltas + trailing token usage."""
+        stream = self._client.chat.completions.create(
+            model=self._model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=True,
+            stream_options={"include_usage": True},
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+        for chunk in stream:
+            usage = getattr(chunk, "usage", None)
+            if usage and getattr(usage, "total_tokens", None):
+                yield {"tokens_used": int(usage.total_tokens or 0)}
+            if chunk.choices:
+                delta = getattr(chunk.choices[0].delta, "content", None) or ""
+                if delta:
+                    yield {"text": delta}
 
 
 def _probe_gemini_model(client: genai.Client, model_id: str) -> tuple[str, str]:

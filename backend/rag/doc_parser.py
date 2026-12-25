@@ -1,4 +1,4 @@
-"""In-memory PDF (PyMuPDF + RapidOCR fallback), Word (.docx), and image OCR extraction."""
+"""In-memory PDF (PyMuPDF + table extraction + RapidOCR fallback), Word (.docx), PowerPoint (.pptx), and image OCR extraction."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import io
 import os
 import re
 import threading
+from typing import Any
+import xml.etree.ElementTree as ET
+import zipfile
 
 import docx
 import pymupdf
@@ -50,8 +53,46 @@ def _ocr_image_bytes(image_bytes: bytes) -> str:
     return _normalize_text("\n".join(lines))
 
 
+def _rows_to_markdown_table(rows: list[list[Any]]) -> str:
+    """Format a 2D table matrix into a clean Markdown pipe table."""
+    cleaned_rows: list[list[str]] = []
+    max_cols = 0
+    for row in rows:
+        cells = [re.sub(r"\s+", " ", str(cell or "")).strip().replace("|", "\\|") for cell in row]
+        if any(cells):
+            cleaned_rows.append(cells)
+            max_cols = max(max_cols, len(cells))
+    if not cleaned_rows or max_cols == 0:
+        return ""
+    padded = [r + [""] * (max_cols - len(r)) for r in cleaned_rows]
+    header = padded[0]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join(["---"] * max_cols) + " |",
+    ]
+    for r in padded[1:]:
+        lines.append("| " + " | ".join(r) + " |")
+    return "\n".join(lines)
+
+
+def _extract_pdf_markdown_tables(page: Any) -> list[str]:
+    """Detect structured tables on a PDF page via PyMuPDF and format as Markdown tables."""
+    tables_md: list[str] = []
+    try:
+        finder = page.find_tables()
+        for tbl in getattr(finder, "tables", None) or []:
+            matrix = tbl.extract()
+            if matrix and len(matrix) >= 2:
+                md = _rows_to_markdown_table(matrix)
+                if md:
+                    tables_md.append(md)
+    except Exception:
+        return []
+    return tables_md
+
+
 def parse_pdf(file_bytes: bytes, ocr_char_threshold: int = 20) -> list[dict]:
-    """Extract per-page text from PDF bytes, falling back to local OCR on image/scanned pages."""
+    """Extract per-page text + Markdown tables from PDF bytes, falling back to OCR on scanned pages."""
     if not file_bytes:
         raise ValueError("Uploaded PDF file is empty.")
 
@@ -70,6 +111,13 @@ def parse_pdf(file_bytes: bytes, ocr_char_threshold: int = 20) -> list[dict]:
                 if len(ocr_text) > len(cleaned):
                     cleaned = ocr_text
                     ocr_used = True
+
+            tables_md = [] if ocr_used else _extract_pdf_markdown_tables(page)
+            if tables_md:
+                table_section = "\n\n".join(
+                    f"[Structured Table {t_idx}]\n{md}" for t_idx, md in enumerate(tables_md, start=1)
+                )
+                cleaned = f"{cleaned}\n\n{table_section}".strip() if cleaned else table_section
 
             if cleaned:
                 pages.append({"page": idx + 1, "text": cleaned, "ocr_used": ocr_used})
@@ -150,15 +198,72 @@ def parse_docx(file_bytes: bytes, words_per_section: int = 500) -> list[dict]:
     return sections
 
 
+def parse_pptx(file_bytes: bytes) -> list[dict]:
+    """Extract per-slide text and Markdown tables from PowerPoint (.pptx) bytes in RAM."""
+    if not file_bytes:
+        raise ValueError("Uploaded PowerPoint (.pptx) file is empty.")
+
+    ns_a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    slides_out: list[dict] = []
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(file_bytes))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Invalid PowerPoint (.pptx) archive.") from exc
+
+    with zf:
+        slide_names = [
+            n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)
+        ]
+        slide_names.sort(key=lambda n: int(re.search(r"slide(\d+)\.xml", n).group(1)))
+
+        for idx, sname in enumerate(slide_names, start=1):
+            root = ET.fromstring(zf.read(sname))
+            table_p_ids = {
+                id(p)
+                for tbl in root.iter(f"{ns_a}tbl")
+                for p in tbl.iter(f"{ns_a}p")
+            }
+            parts: list[str] = []
+
+            for elem in root.iter():
+                if elem.tag == f"{ns_a}tbl":
+                    matrix: list[list[str]] = []
+                    for tr in elem.findall(f"./{ns_a}tr"):
+                        row_cells = []
+                        for tc in tr.findall(f"./{ns_a}tc"):
+                            texts = [t.text or "" for t in tc.iter(f"{ns_a}t")]
+                            row_cells.append(" ".join("".join(texts).split()))
+                        matrix.append(row_cells)
+                    md_tbl = _rows_to_markdown_table(matrix)
+                    if md_tbl:
+                        parts.append(md_tbl)
+                elif elem.tag == f"{ns_a}p" and id(elem) not in table_p_ids:
+                    texts = [t.text or "" for t in elem.iter(f"{ns_a}t")]
+                    para = " ".join("".join(texts).split())
+                    if para:
+                        parts.append(para)
+
+            slide_text = _normalize_text("\n\n".join(parts))
+            if slide_text:
+                slides_out.append({"page": idx, "text": slide_text, "ocr_used": False})
+
+    if not slides_out:
+        raise ValueError("PowerPoint presentation contains no extractable slide text or tables.")
+    return slides_out
+
+
 def parse_document(filename: str, file_bytes: bytes) -> list[dict]:
-    """Parse .pdf, .docx, or .jpg/.jpeg/.png bytes into structured [{page, text, ocr_used}] blocks."""
+    """Parse .pdf, .docx, .pptx, or .jpg/.jpeg/.png bytes into structured [{page, text, ocr_used}] blocks."""
     ext = os.path.splitext(filename)[1].lower()
     if ext == ".pdf":
         return parse_pdf(file_bytes)
     if ext == ".docx":
         return parse_docx(file_bytes)
+    if ext == ".pptx":
+        return parse_pptx(file_bytes)
     if ext in IMAGE_EXTENSIONS:
         return parse_image(file_bytes)
     raise ValueError(
-        f"Unsupported document extension '{ext}'. Expected .pdf, .docx, .jpg, .jpeg, or .png."
+        f"Unsupported document extension '{ext}'. Expected .pdf, .docx, .pptx, .jpg, .jpeg, or .png."
     )

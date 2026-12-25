@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -22,6 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.connectors.excel_csv_loader import load_tabular_file
@@ -71,7 +73,7 @@ from backend.core.workspace_store import (
 )
 
 TABULAR_EXTENSIONS = frozenset({".csv", ".xlsx"})
-DOCUMENT_EXTENSIONS = frozenset({".pdf", ".docx", ".jpg", ".jpeg", ".png"})
+DOCUMENT_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx", ".jpg", ".jpeg", ".png"})
 ALLOWED_EXTENSIONS = TABULAR_EXTENSIONS | DOCUMENT_EXTENSIONS
 
 
@@ -645,7 +647,7 @@ async def upload_file(
             status_code=400,
             detail=(
                 f"Unsupported file type '{ext}'. "
-                "Allowed: .pdf, .docx, .xlsx, .csv, .jpg, .jpeg, .png"
+                "Allowed: .pdf, .docx, .pptx, .xlsx, .csv, .jpg, .jpeg, .png"
             ),
         )
 
@@ -693,6 +695,60 @@ async def upload_file(
                         lines_out.append(f"- {col}: {nunique} unique values, missing/blank={blank_cnt}")
                 return "\n".join(lines_out)
 
+            def _df_to_markdown_chunks(
+                frame: Any,
+                section_label: str,
+                fname: str,
+                page_num: int,
+                rows_per_chunk: int = 25,
+            ) -> list[dict[str, Any]]:
+                """Convert DataFrame rows into Markdown table chunks with repeating headers."""
+                cols = [str(c) for c in frame.columns]
+                if not cols:
+                    return []
+                head_line = "| " + " | ".join(cols) + " |"
+                sep_line = "| " + " | ".join(["---"] * len(cols)) + " |"
+                records = frame.fillna("").to_dict(orient="records")
+                if not records:
+                    return [
+                        {
+                            "filename": fname,
+                            "page_number": page_num,
+                            "chunk_index": 0,
+                            "content": f"{section_label} (0 rows)\n{head_line}\n{sep_line}",
+                        }
+                    ]
+                out_chunks: list[dict[str, Any]] = []
+                for start in range(0, len(records), rows_per_chunk):
+                    batch = records[start : start + rows_per_chunk]
+                    row_lines = [
+                        "| "
+                        + " | ".join(
+                            re.sub(r"\s+", " ", str(rec.get(c, ""))).strip().replace("|", "\\|")
+                            for c in cols
+                        )
+                        + " |"
+                        for rec in batch
+                    ]
+                    end_row = start + len(batch)
+                    body = "\n".join(
+                        [
+                            f"{section_label} | Rows {start + 1}-{end_row} of {len(records)}",
+                            head_line,
+                            sep_line,
+                            *row_lines,
+                        ]
+                    )
+                    out_chunks.append(
+                        {
+                            "filename": fname,
+                            "page_number": page_num,
+                            "chunk_index": 0,
+                            "content": body,
+                        }
+                    )
+                return out_chunks
+
             max_rows_per_sheet = 5000
             if ext == ".csv":
                 df = pd.read_csv(io.BytesIO(file_bytes)).head(max_rows_per_sheet)
@@ -702,30 +758,30 @@ async def upload_file(
                     "chunk_index": 0,
                     "content": _build_sheet_profile(df, "CSV"),
                 }
-                row_chunks = chunk_pages(
-                    [{"page": 1, "text": f"Columns: {', '.join(str(c) for c in df.columns)}\n{df.to_csv(index=False)}"}],
-                    filename,
-                )
+                row_chunks = _df_to_markdown_chunks(df, "CSV", filename, page_num=1)
                 for idx, ch in enumerate(row_chunks, start=1):
                     ch["chunk_index"] = idx
                 return [profile_chunk] + row_chunks, int(len(df)), 0
 
             xl = pd.ExcelFile(io.BytesIO(file_bytes))
-            sheet_pages: list[dict[str, Any]] = []
             profile_lines: list[str] = [
                 f"[WORKBOOK SUMMARY] File: {filename} | Total Sheets: {len(xl.sheet_names)} | Sheet Names: {', '.join(str(s) for s in xl.sheet_names[:25])}"
             ]
+            row_chunks: list[dict[str, Any]] = []
             total_rows = 0
             for s_idx, sheet_name in enumerate(xl.sheet_names[:25], start=1):
                 sdf = pd.read_excel(xl, sheet_name=sheet_name).head(max_rows_per_sheet)
                 total_rows += int(len(sdf))
                 profile_lines.append("")
                 profile_lines.append(_build_sheet_profile(sdf, f"Sheet {s_idx} ({sheet_name})"))
-                sheet_text = (
-                    f"Sheet {s_idx}: {sheet_name} | Columns: {', '.join(str(c) for c in sdf.columns)} | Rows: {len(sdf)}\n"
-                    + sdf.to_csv(index=False)
+                row_chunks.extend(
+                    _df_to_markdown_chunks(
+                        sdf,
+                        f"Sheet {s_idx}: {sheet_name}",
+                        filename,
+                        page_num=s_idx,
+                    )
                 )
-                sheet_pages.append({"page": s_idx, "text": sheet_text})
 
             profile_chunk = {
                 "filename": filename,
@@ -733,7 +789,6 @@ async def upload_file(
                 "chunk_index": 0,
                 "content": "\n".join(profile_lines),
             }
-            row_chunks = chunk_pages(sheet_pages, filename)
             for idx, ch in enumerate(row_chunks, start=1):
                 ch["chunk_index"] = idx
             return [profile_chunk] + row_chunks, total_rows, 0
@@ -938,19 +993,60 @@ def remove_file(
         raise HTTPException(status_code=500, detail=f"Delete failed: {exc}") from exc
 
 
-@app.post("/api/chat")
-def chat(
+_FOLLOWUP_RE = re.compile(
+    r"\b(it|that|this|those|these|them|above|previous|earlier|same|only|extract|filter|expand|explain|more)\b",
+    re.IGNORECASE,
+)
+
+
+def _rewrite_followup_query(question: str, recent_history: list[dict[str, Any]]) -> str:
+    """Enrich short or anaphoric follow-ups with recent thread keywords for sharper RAG recall."""
+    q = (question or "").strip()
+    if not recent_history or not q:
+        return q
+    words = q.split()
+    if len(words) < 9 or _FOLLOWUP_RE.search(q):
+        last_turn = recent_history[-1]
+        prev_q = str(last_turn.get("question") or "").strip()[:140]
+        if prev_q and prev_q.lower() not in q.lower():
+            return f"{prev_q} — {q}"
+    return q
+
+
+def _map_llm_http_error(exc: Exception) -> HTTPException:
+    msg = str(exc).lower()
+    if any(tok in msg for tok in ("api_key_invalid", "invalid_api_key", "api key not valid", "401", "403", "unauthorized")):
+        return HTTPException(
+            status_code=401,
+            detail="Invalid or expired AI API key. Please verify your key in Workspace Setup.",
+        )
+    if any(tok in msg for tok in ("429", "resource_exhausted", "rate limit", "quota", "too many requests")):
+        return HTTPException(
+            status_code=429,
+            detail="AI provider rate limit or quota reached. Wait a moment or switch models.",
+        )
+    if any(tok in msg for tok in ("timeout", "timed out", "readtimeout", "connecttimeout")):
+        return HTTPException(
+            status_code=504,
+            detail="The AI provider timed out while generating a response. Please try again.",
+        )
+    _LOGGER.exception("Chat execution failed: %s", exc)
+    return HTTPException(
+        status_code=502,
+        detail="Could not complete the AI request. Please check your connection and try again.",
+    )
+
+
+def _prepare_chat_context(
     payload: ChatRequest,
-    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
-    user: Optional[dict[str, Any]] = Depends(optional_current_user),
+    x_session_token: Optional[str],
+    user: Optional[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Route a user question through SQL/RAG with RAM Vault session gate & thread persistence."""
-    t0 = time.monotonic()
+    """Validate session gates, resolve runtime keys/DBs, thread memory, and RAG chunks."""
     cid = user["company_id"] if user else "default"
     uid = user["sub"] if user else "anonymous"
     thread_id = (payload.thread_id or "").strip()
 
-    # Enforce DB Reconnect Gate when user opens/continues a saved thread without a connected session
     if user and thread_id and not x_session_token and not payload.db_uri and not payload.api_key:
         existing_thread = get_chat_session(settings.app_db_url, cid, thread_id)
         if existing_thread is not None:
@@ -1006,52 +1102,126 @@ def chat(
         except PermissionError:
             llm_model = None
 
-    session_chunks: list[dict[str, Any]] = []
-    if user:
-        session_chunks = search_permanent_user_docs(
-            settings.app_db_url,
-            cid,
-            uid,
-            payload.question,
-            filenames=payload.attached_filenames,
-            top_k=6,
-        )
-    if not session_chunks and not effective_db and not effective_live and x_session_token:
-        session_chunks = search_session_docs(
-            x_session_token,
-            payload.question,
-            top_k=6,
-            expected_company_id=user["company_id"] if user else None,
-        )
-
     recent_history = (
         get_recent_thread_messages(settings.app_db_url, cid, uid, thread_id, limit=6)
         if user and thread_id
         else []
     )
 
-    def _map_llm_http_error(exc: Exception) -> HTTPException:
-        msg = str(exc).lower()
-        if any(tok in msg for tok in ("api_key_invalid", "invalid_api_key", "api key not valid", "401", "403", "unauthorized")):
-            return HTTPException(
-                status_code=401,
-                detail="Invalid or expired AI API key. Please verify your key in Workspace Setup.",
-            )
-        if any(tok in msg for tok in ("429", "resource_exhausted", "rate limit", "quota", "too many requests")):
-            return HTTPException(
-                status_code=429,
-                detail="AI provider rate limit or quota reached. Wait a moment or switch models.",
-            )
-        if any(tok in msg for tok in ("timeout", "timed out", "readtimeout", "connecttimeout")):
-            return HTTPException(
-                status_code=504,
-                detail="The AI provider timed out while generating a response. Please try again.",
-            )
-        _LOGGER.exception("Chat execution failed: %s", exc)
-        return HTTPException(
-            status_code=502,
-            detail="Could not complete the AI request. Please check your connection and try again.",
+    # Keep follow-ups scoped to files previously attached in this thread when user doesn't re-attach.
+    effective_filenames = [f for f in (payload.attached_filenames or []) if f]
+    if not effective_filenames and recent_history:
+        for turn in reversed(recent_history):
+            prior_files = turn.get("attached_files") or []
+            if prior_files:
+                effective_filenames = [f for f in prior_files if f]
+                break
+
+    search_query = _rewrite_followup_query(payload.question, recent_history)
+
+    session_chunks: list[dict[str, Any]] = []
+    if user:
+        session_chunks = search_permanent_user_docs(
+            settings.app_db_url,
+            cid,
+            uid,
+            search_query,
+            filenames=effective_filenames or None,
+            top_k=8,
         )
+    if not session_chunks and not effective_db and not effective_live and x_session_token:
+        session_chunks = search_session_docs(
+            x_session_token,
+            search_query,
+            top_k=8,
+            expected_company_id=user["company_id"] if user else None,
+        )
+
+    return {
+        "cid": cid,
+        "uid": uid,
+        "thread_id": thread_id,
+        "active_fp": active_fp,
+        "effective_db": effective_db,
+        "effective_live": effective_live,
+        "provider": provider,
+        "api_key": api_key,
+        "llm_model": llm_model,
+        "recent_history": recent_history,
+        "effective_filenames": effective_filenames,
+        "session_chunks": session_chunks,
+    }
+
+
+def _persist_chat_turn(
+    ctx: dict[str, Any],
+    payload: ChatRequest,
+    user: Optional[dict[str, Any]],
+    *,
+    route: str,
+    answer: str,
+    citations: list[dict[str, Any]],
+    tokens_used: int,
+    t0: float,
+    active_tid: Optional[str] = None,
+) -> Optional[str]:
+    """Save user/assistant chat turn and log telemetry after completion."""
+    cid = ctx["cid"]
+    uid = ctx["uid"]
+    tid_out: Optional[str] = active_tid
+    if user:
+        tid_out = active_tid or ctx["thread_id"] or f"thr_{uuid.uuid4().hex[:10]}"
+        upsert_chat_session(
+            settings.app_db_url,
+            cid,
+            uid,
+            tid_out,
+            title=payload.question[:60],
+            db_fingerprint=ctx["active_fp"],
+            is_db_connected=True,
+            user_name=user.get("name", ""),
+            user_email=user.get("email", ""),
+        )
+        append_chat_message(
+            settings.app_db_url,
+            cid,
+            uid,
+            tid_out,
+            route=route,
+            question=payload.question,
+            answer=answer,
+            citations=citations,
+            tokens_used=tokens_used,
+            attached_filenames=ctx["effective_filenames"] or payload.attached_filenames,
+            user_name=user.get("name", ""),
+            user_email=user.get("email", ""),
+        )
+
+    log_audit_event(
+        settings.app_db_url,
+        cid,
+        uid,
+        "QUERY_OK",
+        "ok",
+        route=route,
+        storage_scope="confidential",
+        latency_ms=int((time.monotonic() - t0) * 1000),
+        tokens_used=tokens_used,
+        user_name=user.get("name", "") if user else "",
+        user_email=user.get("email", "") if user else "",
+    )
+    return tid_out
+
+
+@app.post("/api/chat")
+def chat(
+    payload: ChatRequest,
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
+) -> dict[str, Any]:
+    """Route a user question through SQL/RAG with RAM Vault session gate & thread persistence."""
+    t0 = time.monotonic()
+    ctx = _prepare_chat_context(payload, x_session_token, user)
 
     result: Optional[dict[str, Any]] = None
     try:
@@ -1059,15 +1229,15 @@ def chat(
 
         result = answer_question(
             question=payload.question,
-            db_uri=effective_db,
-            live_db_uri=effective_live or None,
-            llm_provider=provider,
-            api_key=api_key,
+            db_uri=ctx["effective_db"],
+            live_db_uri=ctx["effective_live"] or None,
+            llm_provider=ctx["provider"],
+            api_key=ctx["api_key"],
             category=payload.category,
             doc_year=payload.doc_year,
-            llm_model=llm_model,
-            session_chunks=session_chunks or None,
-            history=recent_history or None,
+            llm_model=ctx["llm_model"],
+            session_chunks=ctx["session_chunks"] or None,
+            history=ctx["recent_history"] or None,
         )
     except ImportError:
         pass
@@ -1083,7 +1253,7 @@ def chat(
             from backend.rag.hybrid_retriever import search_documents
 
             chunks = search_documents(
-                effective_db,
+                ctx["effective_db"],
                 payload.question,
                 top_k=5,
                 category=payload.category,
@@ -1114,46 +1284,101 @@ def chat(
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Chat failed: {exc}") from exc
 
-    if user:
-        active_tid = thread_id or f"thr_{uuid.uuid4().hex[:10]}"
-        upsert_chat_session(
-            settings.app_db_url,
-            cid,
-            uid,
-            active_tid,
-            title=payload.question[:60],
-            db_fingerprint=active_fp,
-            is_db_connected=True,
-            user_name=user.get("name", ""),
-            user_email=user.get("email", ""),
-        )
-        append_chat_message(
-            settings.app_db_url,
-            cid,
-            uid,
-            active_tid,
-            route=str(result.get("route") or "HYBRID"),
-            question=payload.question,
-            answer=str(result.get("answer") or ""),
-            citations=result.get("citations") or [],
-            tokens_used=int(result.get("tokens_used") or 0),
-            attached_filenames=payload.attached_filenames,
-            user_name=user.get("name", ""),
-            user_email=user.get("email", ""),
-        )
-        result["thread_id"] = active_tid
-
-    log_audit_event(
-        settings.app_db_url,
-        cid,
-        uid,
-        "QUERY_OK",
-        "ok",
+    saved_tid = _persist_chat_turn(
+        ctx,
+        payload,
+        user,
         route=str(result.get("route") or "HYBRID"),
-        storage_scope="confidential",
-        latency_ms=int((time.monotonic() - t0) * 1000),
+        answer=str(result.get("answer") or ""),
+        citations=result.get("citations") or [],
         tokens_used=int(result.get("tokens_used") or 0),
-        user_name=user.get("name", "") if user else "",
-        user_email=user.get("email", "") if user else "",
+        t0=t0,
     )
+    if saved_tid:
+        result["thread_id"] = saved_tid
+
     return result
+
+
+@app.post("/api/chat/stream")
+def chat_stream(
+    payload: ChatRequest,
+    x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
+    user: Optional[dict[str, Any]] = Depends(optional_current_user),
+) -> StreamingResponse:
+    """Stream SQL/RAG synthesis incrementally over Server-Sent Events (SSE)."""
+    t0 = time.monotonic()
+    ctx = _prepare_chat_context(payload, x_session_token, user)
+    assigned_tid = (ctx["thread_id"] or f"thr_{uuid.uuid4().hex[:10]}") if user else None
+
+    def _event_gen():
+        from backend.ai.answer_engine import stream_answer_question
+
+        route = "HYBRID"
+        citations: list[dict[str, Any]] = []
+        tokens_used = 0
+        answer_parts: list[str] = []
+
+        try:
+            for ev in stream_answer_question(
+                question=payload.question,
+                db_uri=ctx["effective_db"],
+                live_db_uri=ctx["effective_live"] or None,
+                llm_provider=ctx["provider"],
+                api_key=ctx["api_key"],
+                category=payload.category,
+                doc_year=payload.doc_year,
+                llm_model=ctx["llm_model"],
+                session_chunks=ctx["session_chunks"] or None,
+                history=ctx["recent_history"] or None,
+            ):
+                etype = ev.get("type")
+                if etype == "meta":
+                    route = str(ev.get("route") or "HYBRID")
+                    citations = ev.get("citations") or []
+                    meta_payload = {
+                        "type": "meta",
+                        "thread_id": assigned_tid,
+                        "route": route,
+                        "sql_used": ev.get("sql_used"),
+                        "citations": citations,
+                        "rows": ev.get("rows") or [],
+                        "chunks": ev.get("chunks") or [],
+                    }
+                    yield f"data: {json.dumps(meta_payload)}\n\n"
+                elif etype == "delta":
+                    delta_txt = str(ev.get("text") or "")
+                    if delta_txt:
+                        answer_parts.append(delta_txt)
+                        yield f"data: {json.dumps({'type': 'delta', 'text': delta_txt})}\n\n"
+                elif etype == "done":
+                    tokens_used = int(ev.get("tokens_used") or 0)
+                    final_text = str(ev.get("answer") or "".join(answer_parts)).strip()
+                    saved_tid = _persist_chat_turn(
+                        ctx,
+                        payload,
+                        user,
+                        route=route,
+                        answer=final_text,
+                        citations=citations,
+                        tokens_used=tokens_used,
+                        t0=t0,
+                        active_tid=assigned_tid,
+                    )
+                    yield f"data: {json.dumps({'type': 'done', 'thread_id': saved_tid, 'tokens_used': tokens_used})}\n\n"
+        except HTTPException as exc:
+            yield f"data: {json.dumps({'type': 'error', 'status': exc.status_code, 'detail': exc.detail})}\n\n"
+        except ValueError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'status': 400, 'detail': str(exc)})}\n\n"
+        except Exception as exc:
+            mapped = _map_llm_http_error(exc)
+            yield f"data: {json.dumps({'type': 'error', 'status': mapped.status_code, 'detail': mapped.detail})}\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

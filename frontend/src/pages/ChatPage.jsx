@@ -522,7 +522,7 @@ export default function ChatPage() {
         type="file"
         multiple
         style={{ display: 'none' }}
-        accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
+        accept=".pdf,.docx,.pptx,.xlsx,.csv,.jpg,.jpeg,.png"
         onChange={handleFileSelect}
       />
 
@@ -622,7 +622,7 @@ export default function ChatPage() {
                           <span>Open Workspace Setup</span>
                         </button>
                       </div>
-                    ) : (
+                    ) : !m.streaming ? (
                       <div className="chat-msg-actions chat-msg-actions-minimal">
                         <button
                           type="button"
@@ -668,11 +668,11 @@ export default function ChatPage() {
                           )}
                         </div>
                       </div>
-                    )}
+                    ) : null}
                   </article>
                 )
               )}
-              {isSending && (
+              {isSending && !messages.at(-1)?.streaming && (
                 <article className="chat-msg-a" aria-live="polite">
                   <div className="chat-thinking-row">
                     <span className="chat-thinking-dots" aria-hidden="true">
@@ -755,7 +755,7 @@ export default function ChatPage() {
                 </span>
                 <div>
                   <strong>Upload a new file</strong>
-                  <span>PDF · Excel · CSV · DOCX · Images</span>
+                  <span>PDF · Excel · CSV · DOCX · PPTX · Images</span>
                 </div>
               </div>
               <button

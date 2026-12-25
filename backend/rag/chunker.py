@@ -30,13 +30,35 @@ def _split_oversized_sentence(sentence: str, max_words: int) -> list[str]:
     ]
 
 
+def _extract_table_header(lines: list[str]) -> list[str] | None:
+    """Return the active 2-line Markdown table header if lines end inside a table."""
+    for i in range(len(lines) - 1):
+        head = lines[i].strip()
+        sep = lines[i + 1].strip()
+        if (
+            head.startswith("|")
+            and head.endswith("|")
+            and sep.startswith("|")
+            and "---" in sep
+        ):
+            # Walk forward; if any non-table line appears after it, table ended.
+            active = True
+            for tail in lines[i + 2 :]:
+                t = tail.strip()
+                if t and not (t.startswith("|") and t.endswith("|")):
+                    active = False
+            if active:
+                return [head, sep]
+    return None
+
+
 def chunk_pages(
     pages: list[dict],
     filename: str,
     chunk_words: int = 400,
     overlap_words: int = 50,
 ) -> list[dict]:
-    """Split extracted [{page, text}] pages into ~400-word chunks with ~50-word overlap."""
+    """Split extracted [{page, text}] pages into ~400-word line-preserving chunks with overlap."""
     if chunk_words <= 0:
         raise ValueError("chunk_words must be positive.")
     if overlap_words < 0 or overlap_words >= chunk_words:
@@ -68,11 +90,12 @@ def chunk_pages(
                         "filename": clean_filename,
                         "page_number": page_number,
                         "chunk_index": chunk_index,
-                        "content": " ".join(current_sents),
+                        "content": "\n".join(current_sents),
                     }
                 )
                 chunk_index += 1
 
+                active_header = _extract_table_header(current_sents)
                 overlap_sents: list[str] = []
                 overlap_count = 0
                 for prev_sent in reversed(current_sents):
@@ -84,7 +107,17 @@ def chunk_pages(
                     overlap_sents.insert(0, prev_sent)
                     overlap_count += pw
 
-                current_sents = overlap_sents + [sent]
+                # Preserve Markdown table header if next line continues a pipe table.
+                if (
+                    active_header
+                    and sent.strip().startswith("|")
+                    and not any("---" in ln for ln in overlap_sents)
+                ):
+                    current_sents = active_header + [
+                        s for s in overlap_sents if s not in active_header
+                    ] + [sent]
+                else:
+                    current_sents = overlap_sents + [sent]
                 current_word_count = sum(len(s.split()) for s in current_sents)
             else:
                 current_sents.append(sent)
@@ -96,7 +129,7 @@ def chunk_pages(
                     "filename": clean_filename,
                     "page_number": page_number,
                     "chunk_index": chunk_index,
-                    "content": " ".join(current_sents),
+                    "content": "\n".join(current_sents),
                 }
             )
             chunk_index += 1
