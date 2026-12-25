@@ -11,6 +11,7 @@ from google import genai
 from google.genai import types
 from openai import OpenAI
 
+from backend.core.config import settings
 from backend.llm.base import BaseLLMClient
 from backend.llm.gemini_client import GeminiClient
 from backend.llm.ollama_client import OllamaClient
@@ -33,6 +34,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         self._client = OpenAI(
             api_key=api_key.strip(),
             base_url=base_url,
+            timeout=settings.llm_timeout_seconds,
         )
         self._model = model
 

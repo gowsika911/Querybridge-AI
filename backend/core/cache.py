@@ -13,7 +13,7 @@ from backend.core.config import normalize_db_uri, settings
 _CACHE_LOCK = threading.Lock()
 _MEMORY_CACHE: dict[str, tuple[float, Any]] = {}
 _REDIS_CLIENT: Any = None
-_REDIS_INIT_FAILED = False
+_REDIS_RETRY_AT = 0.0
 
 
 def _cache_key(db_uri: str) -> str:
@@ -24,18 +24,21 @@ def _cache_key(db_uri: str) -> str:
 
 
 def _get_redis():
-    global _REDIS_CLIENT, _REDIS_INIT_FAILED
-    if _REDIS_INIT_FAILED or not settings.redis_url.strip():
+    global _REDIS_CLIENT, _REDIS_RETRY_AT
+    if not settings.redis_url.strip():
+        return None
+    now = time.monotonic()
+    if _REDIS_CLIENT is None and now < _REDIS_RETRY_AT:
         return None
     if _REDIS_CLIENT is None:
         try:
             import redis
 
-            client = redis.from_url(settings.redis_url.strip(), decode_responses=True)
+            client = redis.from_url(settings.redis_url.strip(), decode_responses=True, socket_timeout=2.0)
             client.ping()
             _REDIS_CLIENT = client
         except Exception:
-            _REDIS_INIT_FAILED = True
+            _REDIS_RETRY_AT = now + 30.0
             return None
     return _REDIS_CLIENT
 

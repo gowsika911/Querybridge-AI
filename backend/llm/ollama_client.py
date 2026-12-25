@@ -7,6 +7,7 @@ from typing import Any
 
 from openai import OpenAI
 
+from backend.core.config import settings
 from backend.llm.base import BaseLLMClient
 
 
@@ -21,6 +22,7 @@ class OllamaClient(BaseLLMClient):
         self._client = OpenAI(
             api_key="ollama",
             base_url=base_url,
+            timeout=settings.llm_timeout_seconds,
         )
         self._model = model
 

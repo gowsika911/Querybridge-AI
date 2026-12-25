@@ -527,3 +527,96 @@ def test_all_formats_export_raw_bytes_and_batch_delete():
         assert after.json()["documents"] == []
 
 
+def test_production_hardening_ssrf_workspace_isolation_r2_and_multisheet_excel():
+    import io
+    import pandas as pd
+    from dataclasses import replace
+    from backend.core.config import assert_safe_public_db_uri, settings
+    from backend.core.object_storage import build_r2_object_key, _sign_r2_headers
+    from backend.core.workspace_store import clear_workspace_for_tests
+    from backend.security.sql_validator import SQLValidator, validate_sql
+
+    clear_workspace_for_tests()
+    clear_vault_for_tests()
+
+    # 1. SSRF blocks loopback, link-local metadata, and private IPs
+    for bad_uri in (
+        "postgresql://u:p@127.0.0.1:5432/postgres",
+        "postgresql://u:p@169.254.169.254:5432/postgres",
+        "postgresql://u:p@10.0.0.5:5432/postgres",
+        "postgresql://u:p@localhost:5432/postgres",
+    ):
+        with pytest.raises(ValueError):
+            assert_safe_public_db_uri(bad_uri)
+
+    # 2. Unified SQLValidator blocks both PII and credential columns; allows safe UNION
+    val = SQLValidator()
+    for secret_col in ("password_hash", "api_key", "secret", "email", "phone"):
+        res = val.validate_query(f"SELECT {secret_col} FROM staff")
+        assert res["valid"] is False
+    assert validate_sql("SELECT name FROM staff UNION SELECT name FROM interns").endswith(";")
+
+    # 3. SigV4 signing helper & R2 object storage routing
+    key = build_r2_object_key("uploads", "ws_abc", "u1", "My Report (1).pdf", tag="1234")
+    assert key == "uploads/ws_abc/u1/1234_My_Report_1_.pdf"
+    signed = _sign_r2_headers(
+        "PUT",
+        "https://acct.r2.cloudflarestorage.com/qb-bucket/" + key,
+        b"pdf-bytes",
+        "ak_test",
+        "sk_test",
+        {"content-type": "application/pdf"},
+    )
+    assert signed["authorization"].startswith("AWS4-HMAC-SHA256 Credential=ak_test/")
+
+    with (
+        patch("backend.main.settings", replace(settings, app_db_url="")),
+        patch("backend.core.auth._resolve_auth_db_uri", return_value=None),
+    ):
+        # 4. Registration without company_id yields isolated ws_<id>
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "isolated_ws_user@graphines.io",
+                "password": "StrongPassword!2026",
+                "name": "Isolated User",
+            },
+        )
+        assert reg.status_code == 200
+        cid = reg.json()["user"]["company_id"]
+        assert cid.startswith("ws_")
+        auth_h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        # 5. Multi-sheet Excel with >60 rows indexes Sheet 2 & row 90
+        buf = io.BytesIO()
+        df1 = pd.DataFrame([{"id": i, "note": f"row_{i}"} for i in range(1, 95)])
+        df2 = pd.DataFrame([{"dept": "R&D", "lead": "Kavya"}])
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            df1.to_excel(writer, sheet_name="SheetOne", index=False)
+            df2.to_excel(writer, sheet_name="SheetTwo", index=False)
+        up = client.post(
+            "/api/upload-file",
+            headers=auth_h,
+            files={"file": ("MultiSheet.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert up.status_code == 200
+        assert up.json()["row_count"] == 95
+
+        fake_llm = MagicMock()
+        fake_llm.generate.return_value = {"text": "Kavya leads R&D [MultiSheet.xlsx p.2].", "tokens_used": 14}
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=fake_llm):
+            q = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={
+                    "question": "Who leads R&D on SheetTwo?",
+                    "llm_provider": "groq",
+                    "api_key": "gsk_test",
+                    "attached_filenames": ["MultiSheet.xlsx"],
+                },
+            )
+        assert q.status_code == 200
+        assert "Kavya" in q.json()["answer"]
+
+
+

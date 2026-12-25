@@ -65,6 +65,7 @@ export default function ChatPage() {
     documents,
     attachedFiles,
     uploadingFile,
+    isSending,
     messages,
     userEmail,
     userName,
@@ -87,6 +88,7 @@ export default function ChatPage() {
   const [selectedDocs, setSelectedDocs] = useState([])
   const [confirmDeleteNames, setConfirmDeleteNames] = useState([])
   const [deletingDocs, setDeletingDocs] = useState(false)
+  const [exportingKey, setExportingKey] = useState('')
   const [copiedKey, setCopiedKey] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [modalDragOver, setModalDragOver] = useState(false)
@@ -148,7 +150,7 @@ export default function ChatPage() {
   }, [uploadedDocsOnly, fileSearch])
 
   async function submitPrompt() {
-    if (!input.trim() || isLocked) return
+    if (!input.trim() || isLocked || isSending) return
     if (isListening) {
       try {
         recognitionRef.current?.stop()
@@ -279,13 +281,11 @@ export default function ChatPage() {
   }
 
   async function handleFileSelect(e) {
-    const file = e.target.files?.[0]
+    const picked = e.target.files
+    if (!picked?.length) return
+    const copy = Array.from(picked)
     e.target.value = ''
-    if (!file) return
-    const ok = await uploadFile(file, 'confidential')
-    if (ok) {
-      setUploadedModalOpen(false)
-    }
+    await attachIncomingFiles(copy, true)
   }
 
   const EXPORT_FORMATS = [
@@ -332,16 +332,23 @@ export default function ChatPage() {
   ]
 
   async function handleExportAnswer(msg, idx, kind) {
-    const spec = EXPORT_FORMATS.find((f) => f.kind === kind) || EXPORT_FORMATS[0]
-    const ts = new Date().toISOString().slice(0, 10)
-    const fname = `${spec.prefix}_${idx + 1}_${ts}.${spec.ext}`
-    const content =
-      spec.kind === 'excel' || spec.kind === 'csv' ? buildMarkdownTableFromMsg(msg) : msg.text || ''
-    const saved = await saveArtifact(fname, content, spec.mime)
-    if (saved) {
-      await downloadArtifact(saved)
+    const opKey = `${idx}-${kind}`
+    if (exportingKey) return
+    setExportingKey(opKey)
+    try {
+      const spec = EXPORT_FORMATS.find((f) => f.kind === kind) || EXPORT_FORMATS[0]
+      const ts = new Date().toISOString().slice(0, 10)
+      const fname = `${spec.prefix}_${idx + 1}_${ts}.${spec.ext}`
+      const content =
+        spec.kind === 'excel' || spec.kind === 'csv' ? buildMarkdownTableFromMsg(msg) : msg.text || ''
+      const saved = await saveArtifact(fname, content, spec.mime)
+      if (saved) {
+        await downloadArtifact(saved)
+        setFilesDrawerOpen(true)
+      }
+    } finally {
+      setExportingKey('')
     }
-    setFilesDrawerOpen(true)
   }
 
   function toggleDocSelection(name) {
@@ -490,7 +497,7 @@ export default function ChatPage() {
             <button
               type="submit"
               className="chat-send-btn"
-              disabled={isLocked || !input.trim()}
+              disabled={isLocked || isSending || !input.trim()}
               aria-label="Send message"
             >
               <ArrowUp size={16} />
@@ -506,6 +513,7 @@ export default function ChatPage() {
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         style={{ display: 'none' }}
         accept=".pdf,.docx,.xlsx,.csv,.jpg,.jpeg,.png"
         onChange={handleFileSelect}
@@ -675,20 +683,48 @@ export default function ChatPage() {
                         {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
                         <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
                       </button>
-                      {EXPORT_FORMATS.map((fmt) => (
-                        <button
-                          key={fmt.kind}
-                          type="button"
-                          className="chat-save-btn"
-                          onClick={() => handleExportAnswer(m, idx, fmt.kind)}
-                        >
-                          {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
-                          <span>{fmt.label}</span>
-                        </button>
-                      ))}
+                      {EXPORT_FORMATS.map((fmt) => {
+                        const opKey = `${idx}-${fmt.kind}`
+                        const busy = exportingKey === opKey
+                        return (
+                          <button
+                            key={fmt.kind}
+                            type="button"
+                            className="chat-save-btn"
+                            disabled={Boolean(exportingKey)}
+                            onClick={() => handleExportAnswer(m, idx, fmt.kind)}
+                          >
+                            {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
+                            <span>{busy ? 'Saving...' : fmt.label}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   </article>
                 )
+              )}
+              {isSending && (
+                <article className="chat-msg-a chat-msg-thinking" aria-live="polite">
+                  <div className="chat-msg-head">
+                    <div className="chat-msg-author">
+                      <span className="chat-author-mark">
+                        <Sparkles size={13} />
+                      </span>
+                      <span>QueryBridge</span>
+                    </div>
+                    <div className="chat-msg-meta">
+                      <span className="chat-route-tag">THINKING</span>
+                    </div>
+                  </div>
+                  <div className="chat-thinking-row">
+                    <span className="chat-thinking-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span>Analyzing connected data and drafting your answer...</span>
+                  </div>
+                </article>
               )}
             </div>
           </div>

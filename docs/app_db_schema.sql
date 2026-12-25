@@ -198,6 +198,7 @@ SELECT
     d.file_size_bytes,
     COALESCE(NULLIF(d.file_size_label, ''), d.file_size_bytes::TEXT || ' B') AS file_size_label,
     d.has_raw_file,
+    d.r2_object_key,
     d.row_count,
     d.ocr_pages,
     (SELECT COUNT(*) FROM qb_chunks ch WHERE ch.doc_id = d.id) AS vector_chunks,
@@ -221,6 +222,7 @@ SELECT
     a.file_size_bytes,
     a.file_size_label,
     a.has_raw_file,
+    a.r2_object_key,
     LEFT(a.content_text, 400) AS answer_preview,
     a.created_at
 FROM qb_user_artifacts a

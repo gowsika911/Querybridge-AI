@@ -8,6 +8,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
+from backend.core.config import settings
 from backend.llm.base import BaseLLMClient
 
 
@@ -30,7 +31,11 @@ class GeminiClient(BaseLLMClient):
         if not (api_key or "").strip():
             raise ValueError("Gemini API key is required.")
 
-        self._client = genai.Client(api_key=api_key.strip())
+        timeout_ms = max(5000, int(settings.llm_timeout_seconds * 1000))
+        self._client = genai.Client(
+            api_key=api_key.strip(),
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
         self._model = (model or "gemini-3.5-flash-lite").strip()
 
     def generate(

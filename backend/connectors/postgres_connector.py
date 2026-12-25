@@ -17,7 +17,7 @@ from backend.core.cache import (
     invalidate_schema_cache,
     set_cached_schema,
 )
-from backend.core.config import normalize_db_uri, settings
+from backend.core.config import assert_safe_public_db_uri, normalize_db_uri, settings
 from backend.security.sql_validator import sql_validator
 from backend.core.supabase_init import SYSTEM_TABLES
 
@@ -46,8 +46,10 @@ def _serialize_value(val: Any) -> Any:
     return str(val)
 
 
-def get_engine(db_uri: str) -> Engine:
-    """Create a NullPool SQLAlchemy engine so pooler connections are never leaked."""
+def get_engine(db_uri: str, enforce_public_host: bool = False) -> Engine:
+    """Create a NullPool SQLAlchemy engine for external DBs (with optional SSRF check)."""
+    if enforce_public_host:
+        assert_safe_public_db_uri(db_uri)
     sa_uri = normalize_db_uri(db_uri)
     return create_engine(
         sa_uri,
@@ -58,7 +60,7 @@ def get_engine(db_uri: str) -> Engine:
 
 def test_connection(db_uri: str) -> dict:
     """Verify database connectivity and pgvector extension status."""
-    engine = get_engine(db_uri)
+    engine = get_engine(db_uri, enforce_public_host=True)
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
@@ -88,24 +90,29 @@ def discover_schema(
         if cached is not None:
             return cached
 
-    engine = get_engine(db_uri)
+    engine = get_engine(db_uri, enforce_public_host=True)
     try:
         with engine.connect() as conn:
             table_rows = conn.execute(
                 text(
                     """
-                    SELECT table_name
-                    FROM information_schema.tables
-                    WHERE table_schema = 'public'
-                      AND table_type = 'BASE TABLE'
-                    ORDER BY table_name
+                    SELECT c.relname AS table_name,
+                           GREATEST(COALESCE(c.reltuples, 0)::bigint, 0) AS est_rows
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public'
+                      AND c.relkind IN ('r', 'p')
+                    ORDER BY c.relname
                     """
                 )
             ).fetchall()
 
-            table_names = [
-                row[0] for row in table_rows if row[0] not in SYSTEM_TABLES
-            ]
+            row_estimates = {
+                row[0]: int(row[1] or 0)
+                for row in table_rows
+                if row[0] not in SYSTEM_TABLES
+            }
+            table_names = list(row_estimates.keys())
             if not table_names:
                 return []
 
@@ -130,9 +137,7 @@ def discover_schema(
             schema_list: list[dict] = []
             for tbl_name in table_names:
                 q_tbl = f'"public".{_quote_ident(tbl_name)}'
-                row_count = int(
-                    conn.execute(text(f"SELECT COUNT(*) FROM {q_tbl}")).scalar() or 0
-                )
+                row_count = row_estimates.get(tbl_name, 0)
 
                 enriched_cols: list[dict] = []
                 for col in cols_by_table[tbl_name]:
@@ -287,12 +292,13 @@ def execute_readonly_sql(
 
     sql = validation["query"]
 
-    engine = get_engine(db_uri)
+    engine = get_engine(db_uri, enforce_public_host=True)
     try:
         with engine.begin() as conn:
             conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
             conn.execute(
-                text(f"SET LOCAL statement_timeout = '{effective_timeout}'")
+                text("SELECT set_config('statement_timeout', :ms, true)"),
+                {"ms": str(effective_timeout)},
             )
 
             result = conn.execute(text(sql), params or {})

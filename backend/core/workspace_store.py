@@ -7,13 +7,27 @@ import hashlib
 import json
 import re
 import threading
-from typing import Any, Optional
+import uuid
+from contextlib import contextmanager
+from typing import Any, Iterator, Optional
 
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import QueuePool
 
-from backend.connectors.postgres_connector import get_engine
+from backend.core.config import normalize_db_uri, settings
+from backend.core.object_storage import (
+    build_r2_object_key,
+    delete_from_r2,
+    delete_many_from_r2,
+    download_bytes_from_r2,
+    is_r2_configured,
+    upload_bytes_to_r2,
+)
 
 _MEM_LOCK = threading.Lock()
+_POOL_LOCK = threading.Lock()
+_APP_ENGINES: dict[str, Engine] = {}
 _MEM_SESSIONS: dict[str, dict[str, Any]] = {}
 _MEM_CHATS: list[dict[str, Any]] = []
 _MEM_ARTIFACTS: list[dict[str, Any]] = []
@@ -21,6 +35,34 @@ _MEM_EVENTS: list[dict[str, Any]] = []
 _MEM_DOCS: dict[tuple[str, str, str], dict[str, Any]] = {}
 _BOOTSTRAPPED_URIS: set[str] = set()
 _ART_SEQ = 0
+
+
+def _get_app_engine(app_db_uri: str) -> Engine:
+    """Return a bounded, health-checked QueuePool engine cached per APP_DB_URL."""
+    sa_uri = normalize_db_uri(app_db_uri)
+    with _POOL_LOCK:
+        eng = _APP_ENGINES.get(sa_uri)
+        if eng is None:
+            eng = create_engine(
+                sa_uri,
+                poolclass=QueuePool,
+                pool_size=5,
+                max_overflow=10,
+                pool_pre_ping=True,
+                pool_recycle=300,
+                connect_args={"connect_timeout": 10},
+            )
+            _APP_ENGINES[sa_uri] = eng
+        return eng
+
+
+@contextmanager
+def _app_db_conn(app_db_uri: str, company_id: str) -> Iterator[Any]:
+    """Acquire a pooled transaction connection bound with tenant RLS."""
+    engine = _get_app_engine(app_db_uri)
+    with engine.begin() as conn:
+        _bind_rls(conn, company_id)
+        yield conn
 
 
 def _now_iso() -> str:
@@ -87,6 +129,7 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
         "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT NOT NULL DEFAULT 0;",
         "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_size_label TEXT NOT NULL DEFAULT '0 B';",
         "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS has_raw_file BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS r2_object_key TEXT NOT NULL DEFAULT '';",
         "ALTER TABLE qb_user_artifacts ADD COLUMN IF NOT EXISTS file_data BYTEA;",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'anonymous';",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS user_name TEXT NOT NULL DEFAULT '';",
@@ -97,6 +140,7 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS row_count INT;",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS ocr_pages INT NOT NULL DEFAULT 0;",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS has_raw_file BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS r2_object_key TEXT NOT NULL DEFAULT '';",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS file_data BYTEA;",
         "ALTER TABLE qb_documents ADD COLUMN IF NOT EXISTS full_text_preview TEXT NOT NULL DEFAULT '';",
         "ALTER TABLE qb_documents DROP CONSTRAINT IF EXISTS qb_documents_company_id_filename_key;",
@@ -104,9 +148,20 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
     ]
     for stmt in ddl_statements:
         try:
-            conn.execute(text(stmt))
+            with conn.begin_nested():
+                conn.execute(text(stmt))
         except Exception:
             pass
+    try:
+        with conn.begin_nested():
+            conn.execute(
+                text(
+                    "DROP VIEW IF EXISTS v_users_overview, v_conversations_readable, "
+                    "v_uploaded_documents_readable, v_generated_documents_readable CASCADE;"
+                )
+            )
+    except Exception:
+        pass
     view_statements = [
         """
         CREATE OR REPLACE VIEW v_users_overview AS
@@ -158,6 +213,7 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
             d.file_size_bytes,
             COALESCE(NULLIF(d.file_size_label, ''), d.file_size_bytes::TEXT || ' B') AS file_size_label,
             d.has_raw_file,
+            d.r2_object_key,
             d.row_count,
             d.ocr_pages,
             (SELECT COUNT(*) FROM qb_chunks ch WHERE ch.doc_id = d.id) AS vector_chunks,
@@ -182,6 +238,7 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
             a.file_size_bytes,
             a.file_size_label,
             a.has_raw_file,
+            a.r2_object_key,
             LEFT(a.content_text, 400) AS answer_preview,
             a.created_at
         FROM qb_user_artifacts a
@@ -192,7 +249,8 @@ def _ensure_unified_neon_schema(conn: Any, app_db_uri: str = "") -> None:
     ]
     for vstmt in view_statements:
         try:
-            conn.execute(text(vstmt))
+            with conn.begin_nested():
+                conn.execute(text(vstmt))
         except Exception:
             pass
     _BOOTSTRAPPED_URIS.add(key)
@@ -221,10 +279,8 @@ def log_audit_event(
     """Record operational telemetry ONLY (never prompts, SQL rows, or secrets)."""
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
         try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
+            with _app_db_conn(app_db_uri, cid) as conn:
                 _ensure_unified_neon_schema(conn, app_db_uri)
                 uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
                 conn.execute(
@@ -250,9 +306,8 @@ def log_audit_event(
                 )
             return
         except Exception:
-            pass
-        finally:
-            engine.dispose()
+            # Telemetry is best-effort; never fail main user requests if audit logging hiccups.
+            return
 
     with _MEM_LOCK:
         _MEM_EVENTS.append(
@@ -270,14 +325,30 @@ def log_audit_event(
         )
 
 
-def query_company_event_summary(app_db_uri: str, company_id: str) -> dict[str, Any]:
-    """Return company-scoped metrics & recent audit events for EventDashboard."""
+def query_company_event_summary(
+    app_db_uri: str,
+    company_id: str,
+    user_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Return tenant- and user-scoped metrics & recent audit events for EventDashboard."""
     cid = (company_id or "default").strip() or "default"
+    scope_by_user = bool(user_id and cid == "default")
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
+        with _app_db_conn(app_db_uri, cid) as conn:
+            if scope_by_user:
+                rows = conn.execute(
+                    text(
+                        """
+                        SELECT event_type, route, storage_scope, status, latency_ms, tokens_used, created_at
+                        FROM qb_audit_events
+                        WHERE company_id = :cid AND user_id = :uid
+                        ORDER BY created_at DESC
+                        LIMIT 50
+                        """
+                    ),
+                    {"cid": cid, "uid": user_id},
+                ).fetchall()
+            else:
                 rows = conn.execute(
                     text(
                         """
@@ -290,26 +361,26 @@ def query_company_event_summary(app_db_uri: str, company_id: str) -> dict[str, A
                     ),
                     {"cid": cid},
                 ).fetchall()
-                events = [
-                    {
-                        "event_type": r[0],
-                        "route": r[1],
-                        "storage_scope": r[2],
-                        "status": r[3],
-                        "latency_ms": int(r[4] or 0),
-                        "tokens_used": int(r[5] or 0),
-                        "created_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
-                    }
-                    for r in rows
-                ]
-                return _aggregate_events(events)
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+            events = [
+                {
+                    "event_type": r[0],
+                    "route": r[1],
+                    "storage_scope": r[2],
+                    "status": r[3],
+                    "latency_ms": int(r[4] or 0),
+                    "tokens_used": int(r[5] or 0),
+                    "created_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
+                }
+                for r in rows
+            ]
+            return _aggregate_events(events)
 
     with _MEM_LOCK:
-        events = [dict(e) for e in reversed(_MEM_EVENTS) if e["company_id"] == cid][:50]
+        events = [
+            dict(e)
+            for e in reversed(_MEM_EVENTS)
+            if e["company_id"] == cid and (not scope_by_user or e["user_id"] == user_id)
+        ][:50]
     return _aggregate_events(events)
 
 
@@ -342,48 +413,41 @@ def upsert_chat_session(
 ) -> dict[str, Any]:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
-                conn.execute(
-                    text(
-                        """
-                        INSERT INTO qb_chat_sessions (id, company_id, user_id, user_name, user_email, title, db_fingerprint, is_db_connected)
-                        VALUES (:tid, :cid, :uid, :uname, :uemail, :title, :fp, :conn_flag)
-                        ON CONFLICT (id) DO UPDATE SET
-                            user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_chat_sessions.user_name),
-                            user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_chat_sessions.user_email),
-                            db_fingerprint = COALESCE(EXCLUDED.db_fingerprint, qb_chat_sessions.db_fingerprint),
-                            is_db_connected = EXCLUDED.is_db_connected,
-                            last_active_at = NOW()
-                        """
-                    ),
-                    {
-                        "tid": thread_id,
-                        "cid": cid,
-                        "uid": user_id,
-                        "uname": uname,
-                        "uemail": uemail,
-                        "title": title[:120],
-                        "fp": db_fingerprint or None,
-                        "conn_flag": is_db_connected,
-                    },
-                )
-            return {
-                "id": thread_id,
-                "company_id": cid,
-                "user_id": user_id,
-                "title": title[:120],
-                "db_fingerprint": db_fingerprint,
-                "is_db_connected": is_db_connected,
-            }
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO qb_chat_sessions (id, company_id, user_id, user_name, user_email, title, db_fingerprint, is_db_connected)
+                    VALUES (:tid, :cid, :uid, :uname, :uemail, :title, :fp, :conn_flag)
+                    ON CONFLICT (id) DO UPDATE SET
+                        user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_chat_sessions.user_name),
+                        user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_chat_sessions.user_email),
+                        db_fingerprint = COALESCE(EXCLUDED.db_fingerprint, qb_chat_sessions.db_fingerprint),
+                        is_db_connected = EXCLUDED.is_db_connected,
+                        last_active_at = NOW()
+                    """
+                ),
+                {
+                    "tid": thread_id,
+                    "cid": cid,
+                    "uid": user_id,
+                    "uname": uname,
+                    "uemail": uemail,
+                    "title": title[:120],
+                    "fp": db_fingerprint or None,
+                    "conn_flag": is_db_connected,
+                },
+            )
+        return {
+            "id": thread_id,
+            "company_id": cid,
+            "user_id": user_id,
+            "title": title[:120],
+            "db_fingerprint": db_fingerprint,
+            "is_db_connected": is_db_connected,
+        }
 
     with _MEM_LOCK:
         existing = _MEM_SESSIONS.get(thread_id)
@@ -411,33 +475,27 @@ def get_chat_session(app_db_uri: str, company_id: str, thread_id: str) -> Option
         return None
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                row = conn.execute(
-                    text(
-                        """
-                        SELECT id, company_id, user_id, title, db_fingerprint, is_db_connected
-                        FROM qb_chat_sessions
-                        WHERE id = :tid AND company_id = :cid
-                        """
-                    ),
-                    {"tid": thread_id, "cid": cid},
-                ).fetchone()
-                if row:
-                    return {
-                        "id": row[0],
-                        "company_id": row[1],
-                        "user_id": row[2],
-                        "title": row[3],
-                        "db_fingerprint": row[4] or "",
-                        "is_db_connected": bool(row[5]),
-                    }
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            row = conn.execute(
+                text(
+                    """
+                    SELECT id, company_id, user_id, title, db_fingerprint, is_db_connected
+                    FROM qb_chat_sessions
+                    WHERE id = :tid AND company_id = :cid
+                    """
+                ),
+                {"tid": thread_id, "cid": cid},
+            ).fetchone()
+            if row:
+                return {
+                    "id": row[0],
+                    "company_id": row[1],
+                    "user_id": row[2],
+                    "title": row[3],
+                    "db_fingerprint": row[4] or "",
+                    "is_db_connected": bool(row[5]),
+                }
+        return None
 
     with _MEM_LOCK:
         entry = _MEM_SESSIONS.get(thread_id)
@@ -464,39 +522,32 @@ def append_chat_message(
     cites_json = json.dumps(citations or [])
     attached_json = json.dumps([f for f in (attached_filenames or []) if f])
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
-                conn.execute(
-                    text(
-                        """
-                        INSERT INTO qb_chats
-                            (company_id, user_id, user_name, user_email, thread_id, route, question, answer, attached_files_json, citations_json, tokens_used)
-                        VALUES (:cid, :uid, :uname, :uemail, :tid, :route, :q, :a, :afiles, :cites, :tok)
-                        """
-                    ),
-                    {
-                        "cid": cid,
-                        "uid": user_id,
-                        "uname": uname,
-                        "uemail": uemail,
-                        "tid": thread_id,
-                        "route": route,
-                        "q": question,
-                        "a": answer,
-                        "afiles": attached_json,
-                        "cites": cites_json,
-                        "tok": int(tokens_used),
-                    },
-                )
-            return
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO qb_chats
+                        (company_id, user_id, user_name, user_email, thread_id, route, question, answer, attached_files_json, citations_json, tokens_used)
+                    VALUES (:cid, :uid, :uname, :uemail, :tid, :route, :q, :a, :afiles, :cites, :tok)
+                    """
+                ),
+                {
+                    "cid": cid,
+                    "uid": user_id,
+                    "uname": uname,
+                    "uemail": uemail,
+                    "tid": thread_id,
+                    "route": route,
+                    "q": question,
+                    "a": answer,
+                    "afiles": attached_json,
+                    "cites": cites_json,
+                    "tok": int(tokens_used),
+                },
+            )
+        return
 
     with _MEM_LOCK:
         _MEM_CHATS.append(
@@ -517,22 +568,15 @@ def append_chat_message(
 def mark_user_threads_disconnected(app_db_uri: str, company_id: str, user_id: str) -> None:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                conn.execute(
-                    text(
-                        "UPDATE qb_chat_sessions SET is_db_connected = FALSE "
-                        "WHERE company_id = :cid AND user_id = :uid"
-                    ),
-                    {"cid": cid, "uid": user_id},
-                )
-            return
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            conn.execute(
+                text(
+                    "UPDATE qb_chat_sessions SET is_db_connected = FALSE "
+                    "WHERE company_id = :cid AND user_id = :uid"
+                ),
+                {"cid": cid, "uid": user_id},
+            )
+        return
 
     with _MEM_LOCK:
         for sess in _MEM_SESSIONS.values():
@@ -543,23 +587,15 @@ def mark_user_threads_disconnected(app_db_uri: str, company_id: str, user_id: st
 def delete_chat_session(app_db_uri: str, company_id: str, user_id: str, thread_id: str) -> bool:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                res = conn.execute(
-                    text(
-                        "DELETE FROM qb_chat_sessions "
-                        "WHERE id = :tid AND company_id = :cid AND user_id = :uid RETURNING id"
-                    ),
-                    {"tid": thread_id, "cid": cid, "uid": user_id},
-                ).scalar()
-                if res:
-                    return True
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            res = conn.execute(
+                text(
+                    "DELETE FROM qb_chat_sessions "
+                    "WHERE id = :tid AND company_id = :cid AND user_id = :uid RETURNING id"
+                ),
+                {"tid": thread_id, "cid": cid, "uid": user_id},
+            ).scalar()
+            return bool(res)
 
     with _MEM_LOCK:
         entry = _MEM_SESSIONS.get(thread_id)
@@ -568,6 +604,29 @@ def delete_chat_session(app_db_uri: str, company_id: str, user_id: str, thread_i
             _MEM_CHATS[:] = [c for c in _MEM_CHATS if c["thread_id"] != thread_id]
             return True
     return False
+
+
+def _store_binary_payload(
+    prefix: str,
+    company_id: str,
+    user_id: str,
+    filename: str,
+    raw_bytes: bytes | None,
+    mime_type: str,
+    tag: str = "",
+) -> tuple[str, bytes | None, bool]:
+    """Route raw binaries to Cloudflare R2 when configured, else cap inline Neon storage."""
+    if raw_bytes is None:
+        return "", None, False
+    if is_r2_configured():
+        r2_key = build_r2_object_key(prefix, company_id, user_id, filename, tag=tag)
+        upload_bytes_to_r2(r2_key, raw_bytes, content_type=mime_type or "application/octet-stream")
+        return r2_key, None, True
+    max_inline_bytes = max(1, settings.max_inline_blob_mb) * 1024 * 1024
+    if len(raw_bytes) <= max_inline_bytes:
+        return "", raw_bytes, True
+    # Preserve text chunks & metadata cleanly without overflowing Neon's 512 MB free tier.
+    return "", None, False
 
 
 def save_user_artifact(
@@ -589,59 +648,63 @@ def save_user_artifact(
     payload_bytes = raw_bytes if raw_bytes is not None else None
     size_bytes = len(payload_bytes) if payload_bytes is not None else len((content_text or "").encode("utf-8"))
     size_label = _format_size_label(size_bytes)
-    has_raw = payload_bytes is not None
 
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
-                art_id = conn.execute(
-                    text(
-                        """
-                        INSERT INTO qb_user_artifacts
-                            (company_id, user_id, user_name, user_email, thread_id, folder_name, filename, file_format, mime_type, file_size_bytes, file_size_label, has_raw_file, file_data, content_text)
-                        VALUES (:cid, :uid, :uname, :uemail, :tid, :folder, :fn, :fmt, :mime, :sz, :szl, :has_raw, :fdata, :body)
-                        RETURNING id
-                        """
-                    ),
-                    {
-                        "cid": cid,
-                        "uid": user_id,
-                        "uname": uname,
-                        "uemail": uemail,
-                        "tid": thread_id,
-                        "folder": folder_name,
-                        "fn": filename,
-                        "fmt": fmt,
-                        "mime": mime_type,
-                        "sz": size_bytes,
-                        "szl": size_label,
-                        "has_raw": has_raw,
-                        "fdata": payload_bytes,
-                        "body": content_text,
-                    },
-                ).scalar()
-                return {
-                    "id": int(art_id),
-                    "company_id": cid,
-                    "thread_id": thread_id,
-                    "folder_name": folder_name,
-                    "filename": filename,
-                    "file_format": fmt,
-                    "mime_type": mime_type,
-                    "file_size_bytes": size_bytes,
-                    "file_size_label": size_label,
-                    "has_raw_file": has_raw,
-                    "content_text": content_text,
-                }
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        r2_key, inline_blob, has_raw = _store_binary_payload(
+            "exports",
+            cid,
+            user_id,
+            filename,
+            payload_bytes,
+            mime_type,
+            tag=uuid.uuid4().hex[:10],
+        )
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            uname, uemail = _resolve_user_identity(conn, user_id, user_name, user_email)
+            art_id = conn.execute(
+                text(
+                    """
+                    INSERT INTO qb_user_artifacts
+                        (company_id, user_id, user_name, user_email, thread_id, folder_name, filename, file_format, mime_type, file_size_bytes, file_size_label, has_raw_file, r2_object_key, file_data, content_text)
+                    VALUES (:cid, :uid, :uname, :uemail, :tid, :folder, :fn, :fmt, :mime, :sz, :szl, :has_raw, :r2k, :fdata, :body)
+                    RETURNING id
+                    """
+                ),
+                {
+                    "cid": cid,
+                    "uid": user_id,
+                    "uname": uname,
+                    "uemail": uemail,
+                    "tid": thread_id,
+                    "folder": folder_name,
+                    "fn": filename,
+                    "fmt": fmt,
+                    "mime": mime_type,
+                    "sz": size_bytes,
+                    "szl": size_label,
+                    "has_raw": has_raw,
+                    "r2k": r2_key,
+                    "fdata": inline_blob,
+                    "body": content_text,
+                },
+            ).scalar()
+            return {
+                "id": int(art_id),
+                "company_id": cid,
+                "thread_id": thread_id,
+                "folder_name": folder_name,
+                "filename": filename,
+                "file_format": fmt,
+                "mime_type": mime_type,
+                "file_size_bytes": size_bytes,
+                "file_size_label": size_label,
+                "has_raw_file": has_raw,
+                "r2_object_key": r2_key,
+                "content_text": content_text,
+            }
 
+    has_raw = payload_bytes is not None
     with _MEM_LOCK:
         _ART_SEQ += 1
         item = {
@@ -656,6 +719,7 @@ def save_user_artifact(
             "file_size_bytes": size_bytes,
             "file_size_label": size_label,
             "has_raw_file": has_raw,
+            "r2_object_key": "",
             "file_data": payload_bytes,
             "content_text": content_text,
             "created_at": _now_iso(),
@@ -667,22 +731,19 @@ def save_user_artifact(
 def delete_user_artifact(app_db_uri: str, company_id: str, user_id: str, artifact_id: int) -> bool:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                deleted = conn.execute(
-                    text(
-                        "DELETE FROM qb_user_artifacts WHERE id = :aid AND company_id = :cid AND user_id = :uid RETURNING id"
-                    ),
-                    {"aid": artifact_id, "cid": cid, "uid": user_id},
-                ).scalar()
-                if deleted:
-                    return True
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            row = conn.execute(
+                text(
+                    "DELETE FROM qb_user_artifacts WHERE id = :aid AND company_id = :cid AND user_id = :uid "
+                    "RETURNING id, COALESCE(r2_object_key, '')"
+                ),
+                {"aid": artifact_id, "cid": cid, "uid": user_id},
+            ).fetchone()
+            if row:
+                if row[1]:
+                    delete_from_r2(str(row[1]))
+                return True
+        return False
 
     with _MEM_LOCK:
         before = len(_MEM_ARTIFACTS)
@@ -698,96 +759,96 @@ def load_user_workspace(app_db_uri: str, company_id: str, user_id: str) -> dict[
     """Return user's cross-device chat threads, messages, and saved output artifacts."""
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                s_rows = conn.execute(
-                    text(
-                        """
-                        SELECT id, title, db_fingerprint, is_db_connected, last_active_at
-                        FROM qb_chat_sessions
-                        WHERE company_id = :cid AND user_id = :uid
-                        ORDER BY last_active_at DESC
-                        LIMIT 50
-                        """
-                    ),
-                    {"cid": cid, "uid": user_id},
-                ).fetchall()
-                c_rows = conn.execute(
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            s_rows = conn.execute(
+                text(
+                    """
+                    SELECT id, title, db_fingerprint, is_db_connected, last_active_at
+                    FROM qb_chat_sessions
+                    WHERE company_id = :cid AND user_id = :uid
+                    ORDER BY last_active_at DESC
+                    LIMIT 25
+                    """
+                ),
+                {"cid": cid, "uid": user_id},
+            ).fetchall()
+            tids = [r[0] for r in s_rows]
+            c_rows = (
+                conn.execute(
                     text(
                         """
                         SELECT thread_id, route, question, answer, citations_json, tokens_used
                         FROM qb_chats
-                        WHERE company_id = :cid AND user_id = :uid
+                        WHERE company_id = :cid AND user_id = :uid AND thread_id = ANY(:tids)
                         ORDER BY id ASC
                         """
                     ),
-                    {"cid": cid, "uid": user_id},
+                    {"cid": cid, "uid": user_id, "tids": tids},
                 ).fetchall()
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                a_rows = conn.execute(
-                    text(
-                        """
-                        SELECT id, thread_id, folder_name, filename, mime_type, content_text,
-                               COALESCE(NULLIF(file_format, ''), UPPER(SPLIT_PART(filename, '.', 2))),
-                               COALESCE(file_size_bytes, 0),
-                               COALESCE(NULLIF(file_size_label, ''), '0 B'),
-                               COALESCE(has_raw_file, FALSE)
-                        FROM qb_user_artifacts
-                        WHERE company_id = :cid AND user_id = :uid
-                        ORDER BY id DESC
-                        """
-                    ),
-                    {"cid": cid, "uid": user_id},
-                ).fetchall()
+                if tids
+                else []
+            )
+            a_rows = conn.execute(
+                text(
+                    """
+                    SELECT id, thread_id, folder_name, filename, mime_type,
+                           COALESCE(NULLIF(file_format, ''), UPPER(SPLIT_PART(filename, '.', 2))),
+                           COALESCE(file_size_bytes, 0),
+                           COALESCE(NULLIF(file_size_label, ''), '0 B'),
+                           COALESCE(has_raw_file, FALSE),
+                           COALESCE(r2_object_key, '')
+                    FROM qb_user_artifacts
+                    WHERE company_id = :cid AND user_id = :uid
+                    ORDER BY id DESC
+                    LIMIT 50
+                    """
+                ),
+                {"cid": cid, "uid": user_id},
+            ).fetchall()
 
-                msgs_by_thread: dict[str, list[dict[str, Any]]] = {}
-                for tid, route, q, a, cites, tok in c_rows:
-                    msgs_by_thread.setdefault(tid, []).extend(
-                        [
-                            {"role": "u", "text": q},
-                            {
-                                "role": "a",
-                                "route": route,
-                                "text": a,
-                                "citations": json.loads(cites or "[]"),
-                                "tokens_used": int(tok or 0),
-                            },
-                        ]
-                    )
+            msgs_by_thread: dict[str, list[dict[str, Any]]] = {}
+            for tid, route, q, a, cites, tok in c_rows:
+                msgs_by_thread.setdefault(tid, []).extend(
+                    [
+                        {"role": "u", "text": q},
+                        {
+                            "role": "a",
+                            "route": route,
+                            "text": a,
+                            "citations": json.loads(cites or "[]"),
+                            "tokens_used": int(tok or 0),
+                        },
+                    ]
+                )
 
-                return {
-                    "threads": [
-                        {
-                            "id": r[0],
-                            "title": r[1],
-                            "db_fingerprint": r[2] or "",
-                            "is_db_connected": bool(r[3]),
-                            "messages": msgs_by_thread.get(r[0], []),
-                        }
-                        for r in s_rows
-                    ],
-                    "artifacts": [
-                        {
-                            "id": int(a[0]),
-                            "thread_id": a[1],
-                            "folder_name": a[2],
-                            "filename": a[3],
-                            "mime_type": a[4],
-                            "content_text": a[5],
-                            "file_format": a[6] or _format_ext(a[3], "TXT"),
-                            "file_size_bytes": int(a[7] or 0),
-                            "file_size_label": a[8] or _format_size_label(int(a[7] or 0)),
-                            "has_raw_file": bool(a[9]),
-                        }
-                        for a in a_rows
-                    ],
-                }
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+            return {
+                "threads": [
+                    {
+                        "id": r[0],
+                        "title": r[1],
+                        "db_fingerprint": r[2] or "",
+                        "is_db_connected": bool(r[3]),
+                        "messages": msgs_by_thread.get(r[0], []),
+                    }
+                    for r in s_rows
+                ],
+                "artifacts": [
+                    {
+                        "id": int(a[0]),
+                        "thread_id": a[1],
+                        "folder_name": a[2],
+                        "filename": a[3],
+                        "mime_type": a[4],
+                        "file_format": a[5] or _format_ext(a[3], "TXT"),
+                        "file_size_bytes": int(a[6] or 0),
+                        "file_size_label": a[7] or _format_size_label(int(a[6] or 0)),
+                        "has_raw_file": bool(a[8]),
+                        "r2_object_key": a[9] or "",
+                    }
+                    for a in a_rows
+                ],
+            }
 
     with _MEM_LOCK:
         sessions = [
@@ -845,37 +906,39 @@ def get_user_artifact(
 ) -> Optional[dict[str, Any]]:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                row = conn.execute(
-                    text(
-                        """
-                        SELECT id, thread_id, folder_name, filename, mime_type, content_text, file_data, created_at
-                        FROM qb_user_artifacts
-                        WHERE id = :aid AND company_id = :cid AND user_id = :uid
-                        """
-                    ),
-                    {"aid": artifact_id, "cid": cid, "uid": user_id},
-                ).fetchone()
-                if row:
-                    raw_blob = bytes(row[6]) if row[6] is not None else None
-                    return {
-                        "id": int(row[0]),
-                        "thread_id": row[1],
-                        "folder_name": row[2],
-                        "filename": row[3],
-                        "mime_type": row[4],
-                        "content_text": row[5],
-                        "file_data": raw_blob,
-                        "created_at": row[7].isoformat() if hasattr(row[7], "isoformat") else str(row[7]),
-                    }
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            row = conn.execute(
+                text(
+                    """
+                    SELECT id, thread_id, folder_name, filename, mime_type, content_text,
+                           file_data, COALESCE(r2_object_key, ''), created_at
+                    FROM qb_user_artifacts
+                    WHERE id = :aid AND company_id = :cid AND user_id = :uid
+                    """
+                ),
+                {"aid": artifact_id, "cid": cid, "uid": user_id},
+            ).fetchone()
+            if row:
+                raw_blob = bytes(row[6]) if row[6] is not None else None
+                r2_key = str(row[7] or "")
+                if raw_blob is None and r2_key and is_r2_configured():
+                    try:
+                        raw_blob = download_bytes_from_r2(r2_key)
+                    except FileNotFoundError:
+                        raw_blob = None
+                return {
+                    "id": int(row[0]),
+                    "thread_id": row[1],
+                    "folder_name": row[2],
+                    "filename": row[3],
+                    "mime_type": row[4],
+                    "content_text": row[5],
+                    "file_data": raw_blob,
+                    "r2_object_key": r2_key,
+                    "created_at": row[8].isoformat() if hasattr(row[8], "isoformat") else str(row[8]),
+                }
+        return None
 
     with _MEM_LOCK:
         for a in _MEM_ARTIFACTS:
@@ -904,7 +967,7 @@ def save_permanent_user_doc(
     user_name: str = "",
     user_email: str = "",
 ) -> dict[str, Any]:
-    """Persist user's uploaded file (raw binary + extracted text + chunks) permanently in Neon App DB."""
+    """Persist user's uploaded file (R2/Neon binary + extracted text + chunks)."""
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     clean_name = filename.strip()
@@ -912,7 +975,6 @@ def save_permanent_user_doc(
     size_label = _format_size_label(file_size_bytes)
     content_blob = "\n".join(str(c.get("content") or "") for c in chunks)
     preview_text = content_blob[:4000]
-    has_raw = raw_bytes is not None
     fhash = hashlib.sha256((raw_bytes if raw_bytes is not None else content_blob.encode("utf-8", errors="ignore"))).hexdigest()[:32]
     now_iso = _now_iso()
 
@@ -927,112 +989,129 @@ def save_permanent_user_doc(
         except Exception:
             embeddings = None
 
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                _ensure_unified_neon_schema(conn, app_db_uri)
-                uname, uemail = _resolve_user_identity(conn, uid, user_name, user_email)
-                doc_id = conn.execute(
-                    text(
-                        """
-                        INSERT INTO qb_documents
-                            (company_id, user_id, user_name, user_email, filename, file_type, file_format, file_hash, category, doc_year, file_size_bytes, file_size_label, row_count, ocr_pages, has_raw_file, file_data, full_text_preview, updated_at)
-                        VALUES (:cid, :uid, :uname, :uemail, :fn, :ft, :fmt, :fh, :cat, :dy, :sz, :szl, :rc, :ocr, :has_raw, :fdata, :preview, NOW())
-                        ON CONFLICT (company_id, user_id, filename) DO UPDATE SET
-                            user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_documents.user_name),
-                            user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_documents.user_email),
-                            file_type = EXCLUDED.file_type,
-                            file_format = EXCLUDED.file_format,
-                            file_hash = EXCLUDED.file_hash,
-                            category = EXCLUDED.category,
-                            doc_year = EXCLUDED.doc_year,
-                            file_size_bytes = EXCLUDED.file_size_bytes,
-                            file_size_label = EXCLUDED.file_size_label,
-                            row_count = EXCLUDED.row_count,
-                            ocr_pages = EXCLUDED.ocr_pages,
-                            has_raw_file = EXCLUDED.has_raw_file,
-                            file_data = COALESCE(EXCLUDED.file_data, qb_documents.file_data),
-                            full_text_preview = EXCLUDED.full_text_preview,
-                            updated_at = NOW()
-                        RETURNING id
-                        """
-                    ),
-                    {
-                        "cid": cid,
-                        "uid": uid,
-                        "uname": uname,
-                        "uemail": uemail,
-                        "fn": clean_name,
-                        "ft": file_type,
-                        "fmt": fmt,
-                        "fh": fhash,
-                        "cat": category,
-                        "dy": doc_year,
-                        "sz": int(file_size_bytes),
-                        "szl": size_label,
-                        "rc": row_count,
-                        "ocr": int(ocr_pages),
-                        "has_raw": has_raw,
-                        "fdata": raw_bytes,
-                        "preview": preview_text,
-                    },
-                ).scalar()
+        r2_key, inline_blob, has_raw = _store_binary_payload(
+            "uploads",
+            cid,
+            uid,
+            clean_name,
+            raw_bytes,
+            "application/octet-stream",
+            tag=fhash[:10],
+        )
 
-                conn.execute(text("DELETE FROM qb_chunks WHERE doc_id = :did"), {"did": doc_id})
-                for idx, ch in enumerate(chunks):
-                    vec_str = (
-                        "[" + ",".join(f"{float(v):.6f}" for v in embeddings[idx]) + "]"
-                        if embeddings and idx < len(embeddings)
-                        else None
+        with _app_db_conn(app_db_uri, cid) as conn:
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            uname, uemail = _resolve_user_identity(conn, uid, user_name, user_email)
+            old_r2_row = conn.execute(
+                text(
+                    "SELECT COALESCE(r2_object_key, '') FROM qb_documents "
+                    "WHERE company_id = :cid AND user_id = :uid AND filename = :fn"
+                ),
+                {"cid": cid, "uid": uid, "fn": clean_name},
+            ).fetchone()
+            doc_id = conn.execute(
+                text(
+                    """
+                    INSERT INTO qb_documents
+                        (company_id, user_id, user_name, user_email, filename, file_type, file_format, file_hash, category, doc_year, file_size_bytes, file_size_label, row_count, ocr_pages, has_raw_file, r2_object_key, file_data, full_text_preview, updated_at)
+                    VALUES (:cid, :uid, :uname, :uemail, :fn, :ft, :fmt, :fh, :cat, :dy, :sz, :szl, :rc, :ocr, :has_raw, :r2k, :fdata, :preview, NOW())
+                    ON CONFLICT (company_id, user_id, filename) DO UPDATE SET
+                        user_name = COALESCE(NULLIF(EXCLUDED.user_name, ''), qb_documents.user_name),
+                        user_email = COALESCE(NULLIF(EXCLUDED.user_email, ''), qb_documents.user_email),
+                        file_type = EXCLUDED.file_type,
+                        file_format = EXCLUDED.file_format,
+                        file_hash = EXCLUDED.file_hash,
+                        category = EXCLUDED.category,
+                        doc_year = EXCLUDED.doc_year,
+                        file_size_bytes = EXCLUDED.file_size_bytes,
+                        file_size_label = EXCLUDED.file_size_label,
+                        row_count = EXCLUDED.row_count,
+                        ocr_pages = EXCLUDED.ocr_pages,
+                        has_raw_file = EXCLUDED.has_raw_file,
+                        r2_object_key = CASE WHEN EXCLUDED.r2_object_key <> '' THEN EXCLUDED.r2_object_key ELSE qb_documents.r2_object_key END,
+                        file_data = CASE WHEN EXCLUDED.r2_object_key <> '' THEN NULL ELSE COALESCE(EXCLUDED.file_data, qb_documents.file_data) END,
+                        full_text_preview = EXCLUDED.full_text_preview,
+                        updated_at = NOW()
+                    RETURNING id
+                    """
+                ),
+                {
+                    "cid": cid,
+                    "uid": uid,
+                    "uname": uname,
+                    "uemail": uemail,
+                    "fn": clean_name,
+                    "ft": file_type,
+                    "fmt": fmt,
+                    "fh": fhash,
+                    "cat": category,
+                    "dy": doc_year,
+                    "sz": int(file_size_bytes),
+                    "szl": size_label,
+                    "rc": row_count,
+                    "ocr": int(ocr_pages),
+                    "has_raw": has_raw,
+                    "r2k": r2_key,
+                    "fdata": inline_blob,
+                    "preview": preview_text,
+                },
+            ).scalar()
+            if old_r2_row and old_r2_row[0] and r2_key and old_r2_row[0] != r2_key:
+                delete_from_r2(str(old_r2_row[0]))
+
+            conn.execute(text("DELETE FROM qb_chunks WHERE doc_id = :did"), {"did": doc_id})
+            for idx, ch in enumerate(chunks):
+                vec_str = (
+                    "[" + ",".join(f"{float(v):.6f}" for v in embeddings[idx]) + "]"
+                    if embeddings and idx < len(embeddings)
+                    else None
+                )
+                if vec_str is not None:
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content, embedding)
+                            VALUES (:cid, :did, :pg, :cidx, :txt, CAST(:vec AS vector))
+                            """
+                        ),
+                        {
+                            "cid": cid,
+                            "did": doc_id,
+                            "pg": int(ch.get("page_number") or 1),
+                            "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
+                            "txt": str(ch.get("content") or ""),
+                            "vec": vec_str,
+                        },
                     )
-                    if vec_str is not None:
-                        conn.execute(
-                            text(
-                                """
-                                INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content, embedding)
-                                VALUES (:cid, :did, :pg, :cidx, :txt, CAST(:vec AS vector))
-                                """
-                            ),
-                            {
-                                "cid": cid,
-                                "did": doc_id,
-                                "pg": int(ch.get("page_number") or 1),
-                                "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
-                                "txt": str(ch.get("content") or ""),
-                                "vec": vec_str,
-                            },
-                        )
-                    else:
-                        conn.execute(
-                            text(
-                                """
-                                INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content)
-                                VALUES (:cid, :did, :pg, :cidx, :txt)
-                                """
-                            ),
-                            {
-                                "cid": cid,
-                                "did": doc_id,
-                                "pg": int(ch.get("page_number") or 1),
-                                "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
-                                "txt": str(ch.get("content") or ""),
-                            },
-                        )
-            return {
-                "filename": clean_name,
-                "file_type": file_type,
-                "file_size_bytes": int(file_size_bytes),
-                "chunk_count": len(chunks),
-                "row_count": row_count,
-                "ocr_pages": int(ocr_pages),
-                "category": category,
-                "uploaded_at": now_iso,
-                "storage": "app_db",
-                "action": "stored_forever",
-            }
-        finally:
-            engine.dispose()
+                else:
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO qb_chunks (company_id, doc_id, page_number, chunk_index, content)
+                            VALUES (:cid, :did, :pg, :cidx, :txt)
+                            """
+                        ),
+                        {
+                            "cid": cid,
+                            "did": doc_id,
+                            "pg": int(ch.get("page_number") or 1),
+                            "cidx": int(ch.get("chunk_index") if ch.get("chunk_index") is not None else idx),
+                            "txt": str(ch.get("content") or ""),
+                        },
+                    )
+        return {
+            "filename": clean_name,
+            "file_type": file_type,
+            "file_size_bytes": int(file_size_bytes),
+            "chunk_count": len(chunks),
+            "row_count": row_count,
+            "ocr_pages": int(ocr_pages),
+            "category": category,
+            "uploaded_at": now_iso,
+            "r2_object_key": r2_key,
+            "storage": "app_db",
+            "action": "stored_forever",
+        }
 
     with _MEM_LOCK:
         _MEM_DOCS[(cid, uid, clean_name)] = {
@@ -1064,52 +1143,45 @@ def list_permanent_user_docs(app_db_uri: str, company_id: str, user_id: str) -> 
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
-                if not exists:
-                    return []
-                _ensure_permanent_docs_schema(conn)
-                rows = conn.execute(
-                    text(
-                        """
-                        SELECT d.filename,
-                               d.file_type,
-                               d.category,
-                               COALESCE(d.file_size_bytes, 0),
-                               d.row_count,
-                               COALESCE(d.ocr_pages, 0),
-                               d.updated_at,
-                               COUNT(c.id) AS chunk_count
-                        FROM qb_documents d
-                        LEFT JOIN qb_chunks c ON c.doc_id = d.id
-                        WHERE d.company_id = :cid AND d.user_id = :uid
-                        GROUP BY d.id, d.filename, d.file_type, d.category, d.file_size_bytes, d.row_count, d.ocr_pages, d.updated_at
-                        ORDER BY d.updated_at DESC
-                        """
-                    ),
-                    {"cid": cid, "uid": uid},
-                ).fetchall()
-                return [
-                    {
-                        "filename": r[0],
-                        "file_type": r[1],
-                        "category": r[2],
-                        "file_size_bytes": int(r[3] or 0),
-                        "row_count": int(r[4]) if r[4] is not None else None,
-                        "ocr_pages": int(r[5] or 0),
-                        "uploaded_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
-                        "chunk_count": int(r[7] or 0),
-                        "storage": "app_db",
-                    }
-                    for r in rows
-                ]
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
+            if not exists:
+                return []
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT d.filename,
+                           d.file_type,
+                           d.category,
+                           COALESCE(d.file_size_bytes, 0),
+                           d.row_count,
+                           COALESCE(d.ocr_pages, 0),
+                           d.updated_at,
+                           COUNT(c.id) AS chunk_count
+                    FROM qb_documents d
+                    LEFT JOIN qb_chunks c ON c.doc_id = d.id
+                    WHERE d.company_id = :cid AND d.user_id = :uid
+                    GROUP BY d.id, d.filename, d.file_type, d.category, d.file_size_bytes, d.row_count, d.ocr_pages, d.updated_at
+                    ORDER BY d.updated_at DESC
+                    """
+                ),
+                {"cid": cid, "uid": uid},
+            ).fetchall()
+            return [
+                {
+                    "filename": r[0],
+                    "file_type": r[1],
+                    "category": r[2],
+                    "file_size_bytes": int(r[3] or 0),
+                    "row_count": int(r[4]) if r[4] is not None else None,
+                    "ocr_pages": int(r[5] or 0),
+                    "uploaded_at": r[6].isoformat() if hasattr(r[6], "isoformat") else str(r[6]),
+                    "chunk_count": int(r[7] or 0),
+                    "storage": "app_db",
+                }
+                for r in rows
+            ]
 
     with _MEM_LOCK:
         return [
@@ -1133,22 +1205,19 @@ def delete_permanent_user_doc(app_db_uri: str, company_id: str, user_id: str, fi
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                deleted = conn.execute(
-                    text(
-                        "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = :fn RETURNING id"
-                    ),
-                    {"cid": cid, "uid": uid, "fn": filename},
-                ).scalar()
-                if deleted:
-                    return True
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            row = conn.execute(
+                text(
+                    "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = :fn "
+                    "RETURNING id, COALESCE(r2_object_key, '')"
+                ),
+                {"cid": cid, "uid": uid, "fn": filename},
+            ).fetchone()
+            if row:
+                if row[1]:
+                    delete_from_r2(str(row[1]))
+                return True
+        return False
 
     with _MEM_LOCK:
         return _MEM_DOCS.pop((cid, uid, filename), None) is not None
@@ -1167,21 +1236,18 @@ def delete_permanent_user_docs_batch(
     if not clean:
         return []
     if app_db_uri:
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                rows = conn.execute(
-                    text(
-                        "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = ANY(:fns) RETURNING filename"
-                    ),
-                    {"cid": cid, "uid": uid, "fns": clean},
-                ).fetchall()
-                return [str(r[0]) for r in rows]
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            rows = conn.execute(
+                text(
+                    "DELETE FROM qb_documents WHERE company_id = :cid AND user_id = :uid AND filename = ANY(:fns) "
+                    "RETURNING filename, COALESCE(r2_object_key, '')"
+                ),
+                {"cid": cid, "uid": uid, "fns": clean},
+            ).fetchall()
+            r2_keys = [str(r[1]) for r in rows if r[1]]
+            if r2_keys:
+                delete_many_from_r2(r2_keys)
+            return [str(r[0]) for r in rows]
 
     removed: list[str] = []
     with _MEM_LOCK:
@@ -1199,7 +1265,7 @@ def search_permanent_user_docs(
     filenames: list[str] | None = None,
     top_k: int = 6,
 ) -> list[dict[str, Any]]:
-    """Retrieve matching chunks from user's permanently stored docs (with vector + lexical ranking)."""
+    """Retrieve matching chunks using pgvector HNSW index first, with lexical/FTS fallback."""
     cid = (company_id or "default").strip() or "default"
     uid = str(user_id or "anonymous")
     clean_files = [f.strip() for f in (filenames or []) if (f or "").strip()]
@@ -1215,55 +1281,68 @@ def search_permanent_user_docs(
         except Exception:
             q_vec_str = None
 
-        engine = get_engine(app_db_uri)
-        try:
-            with engine.begin() as conn:
-                _bind_rls(conn, cid)
-                exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
-                if not exists:
-                    return []
-                _ensure_permanent_docs_schema(conn)
-                if clean_files:
-                    sql = """
-                        SELECT d.filename, c.page_number, c.chunk_index, c.content,
-                               CASE WHEN c.embedding IS NOT NULL AND CAST(:qvec AS TEXT) IS NOT NULL
-                                    THEN 1.0 - (c.embedding <=> CAST(:qvec AS vector))
-                                    ELSE 0.0 END AS sim
-                        FROM qb_chunks c
-                        JOIN qb_documents d ON d.id = c.doc_id
-                        WHERE d.company_id = :cid AND d.user_id = :uid AND d.filename = ANY(:fns)
-                        ORDER BY sim DESC, c.id ASC
-                        LIMIT 40
-                    """
-                    rows = conn.execute(text(sql), {"cid": cid, "uid": uid, "fns": clean_files, "qvec": q_vec_str}).fetchall()
-                else:
-                    sql = """
-                        SELECT d.filename, c.page_number, c.chunk_index, c.content,
-                               CASE WHEN c.embedding IS NOT NULL AND CAST(:qvec AS TEXT) IS NOT NULL
-                                    THEN 1.0 - (c.embedding <=> CAST(:qvec AS vector))
-                                    ELSE 0.0 END AS sim
-                        FROM qb_chunks c
-                        JOIN qb_documents d ON d.id = c.doc_id
-                        WHERE d.company_id = :cid AND d.user_id = :uid
-                        ORDER BY sim DESC, c.id ASC
-                        LIMIT 40
-                    """
-                    rows = conn.execute(text(sql), {"cid": cid, "uid": uid, "qvec": q_vec_str}).fetchall()
+        with _app_db_conn(app_db_uri, cid) as conn:
+            exists = conn.execute(text("SELECT to_regclass('public.qb_documents') IS NOT NULL")).scalar()
+            if not exists:
+                return []
+            _ensure_unified_neon_schema(conn, app_db_uri)
+            file_filter = "AND d.filename = ANY(:fns)" if clean_files else ""
+            params: dict[str, Any] = {"cid": cid, "uid": uid, "q": query or ""}
+            if clean_files:
+                params["fns"] = clean_files
 
-                for r in rows:
-                    candidates.append(
-                        {
-                            "filename": r[0],
-                            "page_number": int(r[1] or 1),
-                            "chunk_index": int(r[2] or 0),
-                            "content": r[3],
-                            "vec_sim": float(r[4] or 0.0),
-                        }
-                    )
-        except Exception:
-            candidates = []
-        finally:
-            engine.dispose()
+            rows = []
+            if q_vec_str is not None:
+                params["qvec"] = q_vec_str
+                vec_sql = f"""
+                    SELECT d.filename, c.page_number, c.chunk_index, c.content,
+                           1.0 - (c.embedding <=> CAST(:qvec AS vector)) AS sim
+                    FROM qb_chunks c
+                    JOIN qb_documents d ON d.id = c.doc_id
+                    WHERE d.company_id = :cid AND d.user_id = :uid
+                      AND c.embedding IS NOT NULL
+                      {file_filter}
+                    ORDER BY c.embedding <=> CAST(:qvec AS vector) ASC
+                    LIMIT 40
+                """
+                rows = conn.execute(text(vec_sql), params).fetchall()
+
+            if not rows:
+                fts_sql = f"""
+                    SELECT d.filename, c.page_number, c.chunk_index, c.content,
+                           ts_rank_cd(c.tsv, plainto_tsquery('english', :q)) AS sim
+                    FROM qb_chunks c
+                    JOIN qb_documents d ON d.id = c.doc_id
+                    WHERE d.company_id = :cid AND d.user_id = :uid
+                      AND c.tsv @@ plainto_tsquery('english', :q)
+                      {file_filter}
+                    ORDER BY sim DESC, c.id ASC
+                    LIMIT 40
+                """
+                rows = conn.execute(text(fts_sql), params).fetchall()
+
+            if not rows:
+                fallback_sql = f"""
+                    SELECT d.filename, c.page_number, c.chunk_index, c.content, 0.0 AS sim
+                    FROM qb_chunks c
+                    JOIN qb_documents d ON d.id = c.doc_id
+                    WHERE d.company_id = :cid AND d.user_id = :uid
+                      {file_filter}
+                    ORDER BY c.id DESC
+                    LIMIT 40
+                """
+                rows = conn.execute(text(fallback_sql), params).fetchall()
+
+            for r in rows:
+                candidates.append(
+                    {
+                        "filename": r[0],
+                        "page_number": int(r[1] or 1),
+                        "chunk_index": int(r[2] or 0),
+                        "content": r[3],
+                        "vec_sim": float(r[4] or 0.0),
+                    }
+                )
     else:
         with _MEM_LOCK:
             for (c, u, fn), doc in _MEM_DOCS.items():

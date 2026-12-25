@@ -1,8 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import api from '../services/api'
 import { formatApiError } from '../utils/apiError'
 
 const WorkspaceContext = createContext(null)
+
+function readStoredSessionMeta() {
+  try {
+    const raw = sessionStorage.getItem('qb_session_meta')
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
 
 function formatFileSize(bytes) {
   const b = Number(bytes || 0)
@@ -89,18 +98,22 @@ function buildStatChips({ route, rowCount = 0, citationCount = 0, tokensUsed = 0
 }
 
 export function WorkspaceProvider({ children }) {
+  const initialMeta = readStoredSessionMeta()
   const [dbUri, setDbUri] = useState('')
   const [liveDbUri, setLiveDbUri] = useState('')
-  const [sessionToken, setSessionToken] = useState('')
+  const [sessionToken, setSessionToken] = useState(() => initialMeta.sessionToken || '')
   const [provider, setProvider] = useState(() => {
+    if (initialMeta.provider) return initialMeta.provider
     try {
       return localStorage.getItem('qb_llm_provider') || 'gemini'
     } catch {
       return 'gemini'
     }
   })
-  const [llmModel, setLlmModel] = useState('')
-  const [availableModels, setAvailableModels] = useState([])
+  const [llmModel, setLlmModel] = useState(() => initialMeta.llmModel || '')
+  const [availableModels, setAvailableModels] = useState(() =>
+    Array.isArray(initialMeta.availableModels) ? initialMeta.availableModels : []
+  )
   const [apiKey, setApiKey] = useState(() => {
     try {
       return localStorage.getItem('qb_saved_api_key') || ''
@@ -108,8 +121,14 @@ export function WorkspaceProvider({ children }) {
       return ''
     }
   })
-  const [connected, setConnected] = useState(false)
-  const [lockedThread, setLockedThread] = useState(true)
+  const [connected, setConnected] = useState(() =>
+    Boolean(initialMeta.connected && (initialMeta.sessionToken || apiKey))
+  )
+  const [lockedThread, setLockedThread] = useState(() =>
+    !(initialMeta.connected && (initialMeta.sessionToken || apiKey))
+  )
+  const [isSending, setIsSending] = useState(false)
+  const chatAbortRef = useRef(null)
   const [supabaseGateOpen, setSupabaseGateOpen] = useState(false)
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false)
   const [uploadingFile, setUploadingFile] = useState(false)
@@ -282,27 +301,37 @@ export function WorkspaceProvider({ children }) {
     backendDocs,
     backendTables,
   }) {
+    const modelsList = Array.isArray(nextAvailableModels) ? nextAvailableModels : []
+    const isNowConnected = Boolean(
+      nextDbUri.trim() ||
+        nextLiveDbUri.trim() ||
+        nextSessionToken.trim() ||
+        nextApiKey.trim()
+    )
     setDbUri(nextDbUri)
     setLiveDbUri(nextLiveDbUri)
     setSessionToken(nextSessionToken)
     setProvider(nextProvider)
     setLlmModel(nextLlmModel)
-    setAvailableModels(Array.isArray(nextAvailableModels) ? nextAvailableModels : [])
+    setAvailableModels(modelsList)
     setApiKey(nextApiKey)
     try {
       localStorage.setItem('qb_llm_provider', nextProvider)
+      sessionStorage.setItem(
+        'qb_session_meta',
+        JSON.stringify({
+          sessionToken: nextSessionToken,
+          provider: nextProvider,
+          llmModel: nextLlmModel,
+          availableModels: modelsList,
+          connected: isNowConnected,
+        })
+      )
     } catch {
       // ignore storage errors
     }
     setWorkspaceError('')
-    setConnected(
-      Boolean(
-        nextDbUri.trim() ||
-          nextLiveDbUri.trim() ||
-          nextSessionToken.trim() ||
-          nextApiKey.trim()
-      )
-    )
+    setConnected(isNowConnected)
     setLockedThread(false)
     setSupabaseGateOpen(false)
     if (Array.isArray(backendDocs) || Array.isArray(backendTables)) {
@@ -312,6 +341,8 @@ export function WorkspaceProvider({ children }) {
   }
 
   async function disconnectDb() {
+    chatAbortRef.current?.abort()
+    setIsSending(false)
     if (sessionToken) {
       try {
         await api.post(
@@ -323,6 +354,11 @@ export function WorkspaceProvider({ children }) {
         // Ignore offline/unauthenticated disconnect errors while wiping client RAM
       }
     }
+    try {
+      sessionStorage.removeItem('qb_session_meta')
+    } catch {
+      // ignore storage errors
+    }
     setDbUri('')
     setLiveDbUri('')
     setSessionToken('')
@@ -333,16 +369,21 @@ export function WorkspaceProvider({ children }) {
   }
 
   function startNewChat() {
+    chatAbortRef.current?.abort()
+    setIsSending(false)
     setLockedThread(false)
     setActiveThreadId('')
   }
 
   function openThread(id) {
+    chatAbortRef.current?.abort()
+    setIsSending(false)
     setActiveThreadId(id)
     setLockedThread(!connected)
   }
 
   async function sendQuestion(question) {
+    if (isSending) return
     if (!question.trim() || !connected || (!dbUri && !sessionToken && !apiKey)) {
       setLockedThread(true)
       setSupabaseGateOpen(true)
@@ -367,6 +408,9 @@ export function WorkspaceProvider({ children }) {
       )
     }
 
+    const controller = new AbortController()
+    chatAbortRef.current = controller
+    setIsSending(true)
     let reply
     try {
       const headers = sessionToken ? { 'X-Session-Token': sessionToken } : undefined
@@ -375,14 +419,14 @@ export function WorkspaceProvider({ children }) {
         {
           question: question.trim(),
           thread_id: targetId,
-          db_uri: dbUri || null,
-          live_db_uri: liveDbUri || null,
+          db_uri: sessionToken ? null : dbUri || null,
+          live_db_uri: sessionToken ? null : liveDbUri || null,
           llm_provider: provider,
           llm_model: llmModel || null,
-          api_key: apiKey || null,
+          api_key: sessionToken ? null : apiKey || null,
           attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
         },
-        { headers }
+        { headers, signal: controller.signal }
       )
       if (res.data?.answer) {
         const backendTid = res.data.thread_id
@@ -422,12 +466,20 @@ export function WorkspaceProvider({ children }) {
         }
       }
     } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
+        return
+      }
       reply = {
         role: 'a',
         route: 'ERROR',
         cite: err?.response ? `HTTP ${err.response.status}` : 'Network Error',
         text: formatApiError(err, 'Failed to query backend chat endpoint.'),
       }
+    } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null
+      }
+      setIsSending(false)
     }
 
     if (reply) {
@@ -567,8 +619,9 @@ export function WorkspaceProvider({ children }) {
           setArtifacts((prev) => [uiArt, ...prev])
           return uiArt
         }
-      } catch {
-        // Fall through to client state entry if backend unavailable
+      } catch (err) {
+        setWorkspaceError(formatApiError(err, `Failed to save ${name} to Neon.`))
+        return null
       }
     }
     const localArt = {
@@ -692,6 +745,8 @@ export function WorkspaceProvider({ children }) {
   }
 
   function signOut() {
+    chatAbortRef.current?.abort()
+    setIsSending(false)
     if (sessionToken) {
       api
         .post('/api/disconnect', {}, { headers: { 'X-Session-Token': sessionToken } })
@@ -699,6 +754,7 @@ export function WorkspaceProvider({ children }) {
     }
     sessionStorage.removeItem('access_token')
     sessionStorage.removeItem('user')
+    sessionStorage.removeItem('qb_session_meta')
     setDbUri('')
     setLiveDbUri('')
     setSessionToken('')
@@ -747,6 +803,7 @@ export function WorkspaceProvider({ children }) {
         documents,
         attachedFiles,
         uploadingFile,
+        isSending,
         workspaceError,
         setWorkspaceError,
         clearWorkspaceError: () => setWorkspaceError(''),

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import os
+import re
 import sys
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,7 +20,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -34,7 +38,7 @@ from backend.core.auth import (
     require_current_user,
 )
 from backend.core.cache import invalidate_schema_cache
-from backend.core.config import redact_db_uri, settings
+from backend.core.config import redact_db_uri, settings, validate_production_secrets
 from backend.core.session_vault import (
     compute_db_fingerprint,
     create_session,
@@ -74,8 +78,7 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., description="User email address")
     password: str = Field(..., min_length=6, description="Plaintext password (hashed via Argon2id)")
     name: Optional[str] = Field(default=None, description="Display full name / username")
-    company_id: str = Field(default="default", description="Company / tenant identifier")
-    
+    company_id: Optional[str] = Field(default=None, description="Optional organization ID (defaults to isolated ws_<id>)")
     db_uri: Optional[str] = Field(default=None, description="Optional central App DB URI")
 
 
@@ -172,6 +175,47 @@ def _resolve_runtime_uris(
     )
 
 
+_LOGGER = logging.getLogger("querybridge")
+_RL_LOCK = threading.Lock()
+_RL_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return "local"
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(bucket: str, identity: str, max_calls: int, window_sec: int = 60) -> None:
+    """In-memory sliding-window rate limiter protecting auth, model probes, and uploads."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    now = time.monotonic()
+    key = f"{bucket}:{identity}"
+    with _RL_LOCK:
+        dq = _RL_BUCKETS[key]
+        cutoff = now - window_sec
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= max_calls:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please wait a minute and try again.",
+            )
+        dq.append(now)
+
+
+def _safe_download_filename(name: str, fallback: str = "report.txt") -> str:
+    base = os.path.basename(name or fallback)
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned or fallback
+
+
+validate_production_secrets()
+
 app = FastAPI(
     title="QueryBridge AI API",
     description="Zero-Data-Custody v3.2 Multi-Tenant Dual-DB backend with RAM Vault, Argon2id Auth & Neon RLS.",
@@ -181,11 +225,20 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_origin_regex=r"https://querybridge-[a-z0-9-]+-lakshmanan-ts-projects\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next: Any) -> Response:
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 @app.get("/api/health")
@@ -209,8 +262,9 @@ def rag_manifest() -> dict[str, Any]:
 
 
 @app.post("/api/auth/register")
-def auth_register(payload: RegisterRequest) -> dict[str, Any]:
+def auth_register(payload: RegisterRequest, request: Request) -> dict[str, Any]:
     """Register a user storing only an irreversible Argon2id password hash."""
+    _enforce_rate_limit("auth_register", _client_ip(request), max_calls=12, window_sec=60)
     try:
         res = register_user(
             email=payload.email,
@@ -225,17 +279,21 @@ def auth_register(payload: RegisterRequest) -> dict[str, Any]:
             res["user"]["id"],
             "AUTH_REGISTER",
             "ok",
+            user_name=res["user"].get("name", ""),
+            user_email=res["user"].get("email", ""),
         )
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Registration failed: {exc}") from exc
+        _LOGGER.exception("Registration error: %s", exc)
+        raise HTTPException(status_code=500, detail="Registration failed due to a server error.") from exc
 
 
 @app.post("/api/auth/login")
-def auth_login(payload: LoginRequest) -> dict[str, Any]:
+def auth_login(payload: LoginRequest, request: Request) -> dict[str, Any]:
     """Verify email/password against Argon2id hash and return signed JWT."""
+    _enforce_rate_limit("auth_login", f"{_client_ip(request)}:{(payload.email or '').lower()}", max_calls=15, window_sec=60)
     try:
         res = authenticate_user(
             email=payload.email,
@@ -248,6 +306,8 @@ def auth_login(payload: LoginRequest) -> dict[str, Any]:
             res["user"]["id"],
             "AUTH_LOGIN",
             "ok",
+            user_name=res["user"].get("name", ""),
+            user_email=res["user"].get("email", ""),
         )
         return res
     except PermissionError as exc:
@@ -255,12 +315,14 @@ def auth_login(payload: LoginRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Login failed: {exc}") from exc
+        _LOGGER.exception("Login error: %s", exc)
+        raise HTTPException(status_code=500, detail="Login failed due to a server error.") from exc
 
 
 @app.post("/api/models")
-def discover_provider_models(payload: ModelsRequest) -> dict[str, Any]:
+def discover_provider_models(payload: ModelsRequest, request: Request) -> dict[str, Any]:
     """List verified active models for the entered Gemini, Groq, or OpenAI API key."""
+    _enforce_rate_limit("models_probe", _client_ip(request), max_calls=20, window_sec=60)
     try:
         from backend.llm.openai_client import list_provider_models
 
@@ -272,7 +334,8 @@ def discover_provider_models(payload: ModelsRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Model lookup failed: {exc}") from exc
+        _LOGGER.warning("Model lookup error: %s", exc)
+        raise HTTPException(status_code=502, detail="Failed to retrieve models from AI provider.") from exc
 
 
 @app.post("/api/connect-supabase")
@@ -519,7 +582,7 @@ def download_artifact(
     if not art:
         raise HTTPException(status_code=404, detail=f"Artifact '{artifact_id}' not found.")
 
-    fname = os.path.basename(art.get("filename") or f"report_{artifact_id}.txt")
+    fname = _safe_download_filename(art.get("filename") or f"report_{artifact_id}.txt")
     content_text = str(art.get("content_text") or "")
     stored_raw = art.get("file_data")
     if isinstance(stored_raw, (bytes, bytearray)) and len(stored_raw) > 0:
@@ -538,13 +601,14 @@ def download_artifact(
 
 @app.get("/api/events/summary")
 def get_event_dashboard(user: dict[str, Any] = Depends(require_current_user)) -> dict[str, Any]:
-    """Return company-scoped metrics & non-PII audit telemetry for EventDashboard."""
-    return query_company_event_summary(settings.app_db_url, user["company_id"])
+    """Return tenant- and user-scoped metrics & non-PII audit telemetry for EventDashboard."""
+    return query_company_event_summary(settings.app_db_url, user["company_id"], user_id=user["sub"])
 
 
 @app.post("/api/upload-file")
 @app.post("/api/upload")
 async def upload_file(
+    request: Request,
     file: UploadFile = File(...),
     db_uri: Optional[str] = Form(default=None),
     category: str = Form(default="general"),
@@ -554,8 +618,14 @@ async def upload_file(
     x_session_token: Optional[str] = Header(default=None, alias="X-Session-Token"),
     user: Optional[dict[str, Any]] = Depends(optional_current_user),
 ) -> dict[str, Any]:
-    """Parse CSV/XLSX/PDF/DOCX/image strictly in RAM and sync to customer Supabase or App DB."""
+    """Parse CSV/XLSX/PDF/DOCX/image strictly in RAM and sync to Neon/R2 or customer DB."""
     t0 = time.monotonic()
+    _enforce_rate_limit(
+        "upload_file",
+        user["sub"] if user else _client_ip(request),
+        max_calls=30,
+        window_sec=60,
+    )
     effective_uri, _, _, _ = _resolve_runtime_uris(x_session_token, user, db_uri, None)
     if not effective_uri:
         effective_uri = (x_db_uri or "").strip()
@@ -597,17 +667,29 @@ async def upload_file(
             import io
             import pandas as pd
 
-            df = (
-                pd.read_csv(io.BytesIO(file_bytes))
-                if ext == ".csv"
-                else pd.read_excel(io.BytesIO(file_bytes))
-            )
-            preview_lines = [
-                f"Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
-                df.head(60).to_string(index=False),
-            ]
-            chunks_out = chunk_pages([{"page": 1, "text": "\n".join(preview_lines)}], filename)
-            return chunks_out, int(len(df)), 0
+            max_rows_per_sheet = 5000
+            if ext == ".csv":
+                df = pd.read_csv(io.BytesIO(file_bytes)).head(max_rows_per_sheet)
+                lines = [
+                    f"Sheet: CSV | Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
+                    df.to_csv(index=False),
+                ]
+                chunks_out = chunk_pages([{"page": 1, "text": "\n".join(lines)}], filename)
+                return chunks_out, int(len(df)), 0
+
+            xl = pd.ExcelFile(io.BytesIO(file_bytes))
+            sheet_pages: list[dict[str, Any]] = []
+            total_rows = 0
+            for s_idx, sheet_name in enumerate(xl.sheet_names[:25], start=1):
+                sdf = pd.read_excel(xl, sheet_name=sheet_name).head(max_rows_per_sheet)
+                total_rows += int(len(sdf))
+                sheet_text = (
+                    f"Sheet {s_idx}: {sheet_name} | Columns: {', '.join(str(c) for c in sdf.columns)} | Rows: {len(sdf)}\n"
+                    + sdf.to_csv(index=False)
+                )
+                sheet_pages.append({"page": s_idx, "text": sheet_text})
+            chunks_out = chunk_pages(sheet_pages, filename)
+            return chunks_out, total_rows, 0
 
         from backend.rag.doc_parser import parse_document
 
@@ -713,7 +795,8 @@ async def upload_file(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to process '{filename}': {exc}") from exc
+        _LOGGER.exception("File upload processing failed for %s: %s", filename, exc)
+        raise HTTPException(status_code=500, detail=f"Failed to process '{filename}'.") from exc
 
 
 @app.get("/api/files")
@@ -744,11 +827,12 @@ def get_files(
 
     try:
         db_docs = list_documents(effective_uri)
-        tables = discover_schema(effective_uri, include_samples=False, use_cache=False)
+        tables = discover_schema(effective_uri, include_samples=False, use_cache=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to inspect Database: {exc}") from exc
+        _LOGGER.warning("Database inspection failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Failed to inspect connected database.") from exc
 
     seen = {d["filename"] for d in perm_docs}
     merged = perm_docs + [d for d in db_docs if d["filename"] not in seen]
@@ -822,7 +906,7 @@ def chat(
     # Enforce DB Reconnect Gate when user opens/continues a saved thread without a connected session
     if user and thread_id and not x_session_token and not payload.db_uri and not payload.api_key:
         existing_thread = get_chat_session(settings.app_db_url, cid, thread_id)
-        if existing_thread is not None or not x_session_token:
+        if existing_thread is not None:
             log_audit_event(settings.app_db_url, cid, uid, "DISCONNECT_GATE", "blocked")
             raise HTTPException(
                 status_code=409,
@@ -840,6 +924,8 @@ def chat(
     )
     active_key = (vault_key if x_session_token else payload.api_key) or ""
     if not effective_db and not effective_live and not active_key.strip():
+        if user:
+            log_audit_event(settings.app_db_url, cid, uid, "DISCONNECT_GATE", "blocked")
         raise HTTPException(
             status_code=409,
             detail={

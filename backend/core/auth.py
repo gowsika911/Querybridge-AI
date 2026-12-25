@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import threading
 import uuid
 from typing import Any, Optional
@@ -120,20 +121,21 @@ def _ensure_users_table(conn: Any) -> None:
 def register_user(
     email: str,
     password: str,
-    company_id: str = "default",
+    company_id: Optional[str] = None,
     role: str = "viewer",
     db_uri: Optional[str] = None,
     name: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Register a user storing ONLY the Argon2id hash (never plaintext password)."""
+    """Register a user storing ONLY the Argon2id hash and an isolated ws_<id> workspace by default."""
     clean_email = (email or "").strip().lower()
-    if "@" not in clean_email or len(clean_email) < 5:
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", clean_email):
         raise ValueError("A valid email address is required.")
 
     clean_name = (name or "").strip()
     pw_hash = hash_password(password)
     user_id = str(uuid.uuid4())
-    clean_company = (company_id or "default").strip() or "default"
+    raw_cid = (company_id or "").strip()
+    clean_company = raw_cid if raw_cid else f"ws_{uuid.uuid4().hex[:10]}"
     clean_role = role if role in {"admin", "staff", "viewer"} else "viewer"
 
     sa_uri = _resolve_auth_db_uri(db_uri)
