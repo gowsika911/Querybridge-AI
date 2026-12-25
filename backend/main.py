@@ -668,29 +668,75 @@ async def upload_file(
             import io
             import pandas as pd
 
+            def _build_sheet_profile(frame: Any, sheet_label: str) -> str:
+                lines_out = [
+                    f"[STATISTICAL PROFILE] {sheet_label} | Total Rows: {len(frame)} | Total Columns: {len(frame.columns)}",
+                    f"Columns: {', '.join(str(c) for c in frame.columns)}",
+                ]
+                for col in list(frame.columns)[:40]:
+                    ser = frame[col]
+                    null_cnt = int(ser.isna().sum())
+                    cleaned = ser.dropna().astype(str).str.strip()
+                    non_empty = cleaned[(cleaned != "") & (cleaned != "-")]
+                    blank_cnt = len(ser) - len(non_empty)
+                    nunique = int(non_empty.nunique())
+                    if pd.api.types.is_numeric_dtype(ser) and nunique > 15:
+                        lines_out.append(
+                            f"- {col}: numeric min={ser.min()}, max={ser.max()}, mean={round(float(ser.mean()), 2)}, missing={blank_cnt}"
+                        )
+                    elif 1 <= nunique <= 25:
+                        counts = non_empty.value_counts().head(15)
+                        dist = ", ".join(f"{val}: {int(cnt)}" for val, cnt in counts.items())
+                        extra = f", Blank/NA: {blank_cnt}" if blank_cnt else ""
+                        lines_out.append(f"- {col} ({nunique} distinct): {dist}{extra}")
+                    else:
+                        lines_out.append(f"- {col}: {nunique} unique values, missing/blank={blank_cnt}")
+                return "\n".join(lines_out)
+
             max_rows_per_sheet = 5000
             if ext == ".csv":
                 df = pd.read_csv(io.BytesIO(file_bytes)).head(max_rows_per_sheet)
-                lines = [
-                    f"Sheet: CSV | Columns: {', '.join(str(c) for c in df.columns)} | Rows: {len(df)}",
-                    df.to_csv(index=False),
-                ]
-                chunks_out = chunk_pages([{"page": 1, "text": "\n".join(lines)}], filename)
-                return chunks_out, int(len(df)), 0
+                profile_chunk = {
+                    "filename": filename,
+                    "page_number": 1,
+                    "chunk_index": 0,
+                    "content": _build_sheet_profile(df, "CSV"),
+                }
+                row_chunks = chunk_pages(
+                    [{"page": 1, "text": f"Columns: {', '.join(str(c) for c in df.columns)}\n{df.to_csv(index=False)}"}],
+                    filename,
+                )
+                for idx, ch in enumerate(row_chunks, start=1):
+                    ch["chunk_index"] = idx
+                return [profile_chunk] + row_chunks, int(len(df)), 0
 
             xl = pd.ExcelFile(io.BytesIO(file_bytes))
             sheet_pages: list[dict[str, Any]] = []
+            profile_lines: list[str] = [
+                f"[WORKBOOK SUMMARY] File: {filename} | Total Sheets: {len(xl.sheet_names)} | Sheet Names: {', '.join(str(s) for s in xl.sheet_names[:25])}"
+            ]
             total_rows = 0
             for s_idx, sheet_name in enumerate(xl.sheet_names[:25], start=1):
                 sdf = pd.read_excel(xl, sheet_name=sheet_name).head(max_rows_per_sheet)
                 total_rows += int(len(sdf))
+                profile_lines.append("")
+                profile_lines.append(_build_sheet_profile(sdf, f"Sheet {s_idx} ({sheet_name})"))
                 sheet_text = (
                     f"Sheet {s_idx}: {sheet_name} | Columns: {', '.join(str(c) for c in sdf.columns)} | Rows: {len(sdf)}\n"
                     + sdf.to_csv(index=False)
                 )
                 sheet_pages.append({"page": s_idx, "text": sheet_text})
-            chunks_out = chunk_pages(sheet_pages, filename)
-            return chunks_out, total_rows, 0
+
+            profile_chunk = {
+                "filename": filename,
+                "page_number": 1,
+                "chunk_index": 0,
+                "content": "\n".join(profile_lines),
+            }
+            row_chunks = chunk_pages(sheet_pages, filename)
+            for idx, ch in enumerate(row_chunks, start=1):
+                ch["chunk_index"] = idx
+            return [profile_chunk] + row_chunks, total_rows, 0
 
         from backend.rag.doc_parser import parse_document
 

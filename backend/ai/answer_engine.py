@@ -47,12 +47,15 @@ def _unmask_pii_if_available(
 
 
 _STYLE_GUIDE = (
-    "Formatting & Tone Rules:\n"
-    "- Answer directly in the first 1-2 crisp sentences with zero conversational filler.\n"
-    "- Structure multi-part answers cleanly with Markdown headings (###), concise bullet points, "
-    "and **bold** key terms.\n"
-    "- Present structured comparisons or multi-row data as clean Markdown tables.\n"
-    "- Put SQL queries, JSON, or code inside fenced code blocks (e.g. ```sql ... ```)."
+    "Formatting & Quality Rules (ChatGPT Standard):\n"
+    "- Match the user's exact format request (e.g. if they ask for 'bullet points alone', respond "
+    "with clean section headings (####) and nested bullet points (- /   -) only, with zero filler).\n"
+    "- When analyzing a spreadsheet/document, deliver a thorough, well-organized breakdown: "
+    "overview stats (total rows, sheets, gender/key groups), schema/columns by section, exact "
+    "category counts & distributions from [STATISTICAL PROFILE] / data, and key data-quality observations.\n"
+    "- Use clean Markdown headings, bullets, **bold** labels, Markdown tables for comparisons, "
+    "and fenced code blocks (```sql, ```json) where appropriate.\n"
+    "- Write naturally without noisy bracket citations inside sentences unless explicitly asked."
 )
 
 
@@ -201,10 +204,9 @@ def answer_question(
         )
         masked_input, pii_map = _mask_pii_if_available(llm_input)
         system_prompt = (
-            "You are QueryBridge AI. Answer ONLY from the provided Attached Document Chunks "
-            "(and follow-up clarifications anchored to the Recent Conversation History). "
-            "Cite exact sources inline as [filename p.X]. "
-            "If the requested data is missing, state clearly: 'Not found in connected data'.\n"
+            "You are QueryBridge AI. Answer strictly from the provided Attached Document Chunks "
+            "and Statistical Profiles (plus Recent Conversation History for follow-ups). "
+            "If requested data is missing, state: 'Not found in connected data'.\n"
             + _STYLE_GUIDE
         )
     else:
@@ -222,10 +224,9 @@ def answer_question(
         masked_input, pii_map = _mask_pii_if_available(llm_input)
 
         system_prompt = (
-            "You are QueryBridge AI. Answer ONLY from the provided SQL Rows and Document Chunks "
+            "You are QueryBridge AI. Answer strictly from the provided SQL Rows and Document Chunks "
             "(plus Recent Conversation History for follow-ups). "
-            "Cite exact table names or inline [filename p.X]. "
-            "If the requested data is missing, state clearly: 'Not found in connected data'.\n"
+            "If requested data is missing, state: 'Not found in connected data'.\n"
             + _STYLE_GUIDE
         )
 

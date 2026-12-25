@@ -601,9 +601,11 @@ def test_production_hardening_ssrf_workspace_isolation_r2_and_multisheet_excel()
         )
         assert up.status_code == 200
         assert up.json()["row_count"] == 95
+        docs_perm = client.get("/api/files", headers=auth_h)
+        assert docs_perm.status_code == 200
 
         fake_llm = MagicMock()
-        fake_llm.generate.return_value = {"text": "Kavya leads R&D [MultiSheet.xlsx p.2].", "tokens_used": 14}
+        fake_llm.generate.return_value = {"text": "Kavya leads R&D.", "tokens_used": 14}
         with patch("backend.ai.answer_engine.build_llm_client", return_value=fake_llm):
             q = client.post(
                 "/api/chat",
@@ -617,6 +619,7 @@ def test_production_hardening_ssrf_workspace_isolation_r2_and_multisheet_excel()
             )
         assert q.status_code == 200
         assert "Kavya" in q.json()["answer"]
+        assert "[STATISTICAL PROFILE]" in fake_llm.generate.call_args.args[1]
 
 
 def test_multiturn_conversation_context_style_guide_and_llm_error_mapping():
@@ -669,7 +672,7 @@ def test_multiturn_conversation_context_style_guide_and_llm_error_mapping():
             assert t2.status_code == 200
             sys_prompt_2 = fake_llm.generate.call_args_list[1].args[0]
             user_prompt_2 = fake_llm.generate.call_args_list[1].args[1]
-            assert "Formatting & Tone Rules:" in sys_prompt_2
+            assert "Formatting & Quality Rules" in sys_prompt_2
             assert "Summarize Q4 metrics" in user_prompt_2
             assert "Costs down 5%" in user_prompt_2
 

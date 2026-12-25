@@ -1402,7 +1402,10 @@ def search_permanent_user_docs(
     for idx, ch in enumerate(candidates):
         c_tokens = set(re.findall(r"[a-z0-9]+", str(ch.get("content") or "").lower()))
         lex = float(len(q_tokens & c_tokens)) / max(1, len(q_tokens)) if q_tokens else 0.0
-        combined = float(ch.get("vec_sim") or 0.0) * 0.7 + lex * 0.3
+        # Prioritize deterministic [STATISTICAL PROFILE] chunks (chunk_index == 0) for full-file analytics
+        is_profile = int(ch.get("chunk_index") or 0) == 0 and "[STATISTICAL PROFILE]" in str(ch.get("content") or "")
+        boost = 0.55 if is_profile else 0.0
+        combined = float(ch.get("vec_sim") or 0.0) * 0.7 + lex * 0.3 + boost
         scored.append((combined, -idx, {**ch, "rrf_score": round(combined, 4)}))
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)

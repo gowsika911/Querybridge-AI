@@ -4,33 +4,20 @@ import { Check, Copy } from 'lucide-react'
 /**
  * ChatGPT-grade zero-dependency React Markdown renderer for AI replies.
  * Handles fenced code blocks (with Copy button), blockquotes, horizontal dividers,
- * Markdown tables (multi-line or collapsed single-line), headings, bullet/numbered lists,
- * **bold**, *italic*, `code`, and inline [file p.X] / 【file p.X】 citation pills.
+ * Markdown tables (multi-line or collapsed single-line), headings, nested bullet/numbered lists,
+ * **bold**, *italic*, `code`, and cleanly strips noisy inline citation tags.
  */
 
 function formatInlineTokens(text, keyPrefix = 't') {
   const normalized = String(text || '')
-    .replace(/\s*【([^【】]+?)\s+p\.(\d+)】\s*([.,;:]?)/gi, (_m, file, page, punct) => {
-      return ` [[CITE:${file.trim()}|p.${page}]]${punct || ''}`
-    })
-    .replace(/\s*\[([^[\]]+?\.[a-z0-9]{2,5})\s+p\.(\d+)\]\s*([.,;:]?)/gi, (_m, file, page, punct) => {
-      return ` [[CITE:${file.trim()}|p.${page}]]${punct || ''}`
-    })
+    .replace(/\s*【[^【】]+?】\s*([.,;:]?)/gi, '$1')
+    .replace(/\s*\[[^[\]]+?\.[a-z0-9]{2,5}\s+p\.\d+\]\s*([.,;:]?)/gi, '$1')
     .replace(/\s+([.,;:])/g, '$1')
 
-  const parts = normalized.split(/(\[\[CITE:[^\]]+\]\]|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g)
+  const parts = normalized.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g)
 
   return parts.map((part, i) => {
     if (!part) return null
-    if (part.startsWith('[[CITE:') && part.endsWith(']]')) {
-      const inner = part.slice(7, -2)
-      const [file, page] = inner.split('|')
-      return (
-        <span key={`${keyPrefix}-${i}`} className="chat-inline-cite" title={file}>
-          {file ? `${file} · ${page || 'src'}` : page || 'src'}
-        </span>
-      )
-    }
     if (part.startsWith('**') && part.endsWith('**')) {
       return <strong key={`${keyPrefix}-${i}`}>{part.slice(2, -2)}</strong>
     }
@@ -78,6 +65,44 @@ function parseTableCells(line) {
     .slice(1, -1)
     .split('|')
     .map((c) => c.trim())
+}
+
+function renderListItems(items, ordered, keyPrefix) {
+  const out = []
+  let i = 0
+  while (i < items.length) {
+    const cur = items[i]
+    const subItems = []
+    let j = i + 1
+    while (j < items.length && items[j].indent > cur.indent) {
+      subItems.push(items[j])
+      j += 1
+    }
+    out.push(
+      <li key={`${keyPrefix}-${i}`}>
+        {formatInlineTokens(cur.text, `${keyPrefix}-${i}`)}
+        {subItems.length > 0 && (
+          <ul className="chat-ans-sublist">
+            {subItems.map((sub, si) => (
+              <li key={`${keyPrefix}-${i}-sub-${si}`}>
+                {formatInlineTokens(sub.text, `${keyPrefix}-${i}-sub-${si}`)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </li>
+    )
+    i = j
+  }
+  return ordered ? (
+    <ol key={keyPrefix} className="chat-ans-list ordered">
+      {out}
+    </ol>
+  ) : (
+    <ul key={keyPrefix} className="chat-ans-list">
+      {out}
+    </ul>
+  )
 }
 
 function parseMarkdownBlocks(rawText) {
@@ -167,6 +192,8 @@ function parseMarkdownBlocks(rawText) {
     }
 
     for (const rawLine of lines) {
+      const indentMatch = rawLine.match(/^(\s*)/)
+      const indent = indentMatch ? indentMatch[1].replace(/\t/g, '  ').length : 0
       const line = rawLine.trim()
       if (!line) {
         flushTable()
@@ -208,19 +235,19 @@ function parseMarkdownBlocks(rawText) {
       } else if (bulletMatch) {
         flushPara()
         flushQuote()
-        if (!currentList || currentList.type !== 'ul') {
+        if (!currentList || (indent === 0 && currentList.type !== 'ul')) {
           flushList()
           currentList = { type: 'ul', items: [] }
         }
-        currentList.items.push(bulletMatch[1])
+        currentList.items.push({ indent, text: bulletMatch[1] })
       } else if (orderedMatch) {
         flushPara()
         flushQuote()
-        if (!currentList || currentList.type !== 'ol') {
+        if (!currentList || (indent === 0 && currentList.type !== 'ol')) {
           flushList()
           currentList = { type: 'ol', items: [] }
         }
-        currentList.items.push(orderedMatch[1])
+        currentList.items.push({ indent, text: orderedMatch[1] })
       } else {
         flushQuote()
         flushList()
@@ -325,22 +352,10 @@ export default function FormattedAnswer({ text }) {
           )
         }
         if (block.type === 'ul') {
-          return (
-            <ul key={`b-${bi}`} className="chat-ans-list">
-              {block.items.map((item, ii) => (
-                <li key={`li-${bi}-${ii}`}>{formatInlineTokens(item, `ul-${bi}-${ii}`)}</li>
-              ))}
-            </ul>
-          )
+          return renderListItems(block.items, false, `b-${bi}`)
         }
         if (block.type === 'ol') {
-          return (
-            <ol key={`b-${bi}`} className="chat-ans-list ordered">
-              {block.items.map((item, ii) => (
-                <li key={`li-${bi}-${ii}`}>{formatInlineTokens(item, `ol-${bi}-${ii}`)}</li>
-              ))}
-            </ol>
-          )
+          return renderListItems(block.items, true, `b-${bi}`)
         }
         return (
           <p key={`b-${bi}`} className="chat-msg-text">

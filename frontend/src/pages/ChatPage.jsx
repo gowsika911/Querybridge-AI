@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import {
   ArrowUp,
   Check,
-  ChevronRight,
+  ChevronDown,
   Clock,
   CloudUpload,
   Copy,
+  Download,
   FileSpreadsheet,
   FileText,
   Folder,
@@ -90,6 +91,7 @@ export default function ChatPage() {
   const [confirmDeleteNames, setConfirmDeleteNames] = useState([])
   const [deletingDocs, setDeletingDocs] = useState(false)
   const [exportingKey, setExportingKey] = useState('')
+  const [openExportIdx, setOpenExportIdx] = useState(-1)
   const [copiedKey, setCopiedKey] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [modalDragOver, setModalDragOver] = useState(false)
@@ -583,39 +585,8 @@ export default function ChatPage() {
                     <div className="chat-msg-u">{m.text}</div>
                   </div>
                 ) : (
-                  <article key={idx} className="chat-msg-a">
-                    <div className="chat-msg-head">
-                      <div className="chat-msg-author">
-                        <span className="chat-author-mark">
-                          <Sparkles size={13} />
-                        </span>
-                        <span>QueryBridge</span>
-                      </div>
-                      <div className="chat-msg-meta">
-                        <span className="chat-route-tag">
-                          {m.route === 'VECTOR' || m.route === 'DOCUMENT RAG'
-                            ? 'DOCUMENT SEARCH'
-                            : m.route === 'SQL'
-                              ? 'READ-ONLY SQL'
-                              : m.route === 'HYBRID'
-                                ? 'SQL + DOCS'
-                                : m.route || 'AI ANSWER'}
-                        </span>
-                        <span>{m.cite || 'Verified'}</span>
-                      </div>
-                    </div>
-
+                  <article key={idx} className={`chat-msg-a ${m.route === 'ERROR' ? 'is-error' : ''}`}>
                     <FormattedAnswer text={m.text} />
-
-                    {m.stats && (
-                      <div className="chat-stat-strip">
-                        {m.stats.map((st) => (
-                          <span key={st} className="chat-kpi-chip">
-                            {st}
-                          </span>
-                        ))}
-                      </div>
-                    )}
 
                     {m.rows && (
                       <div className="chat-table-wrap">
@@ -640,45 +611,6 @@ export default function ChatPage() {
                       </div>
                     )}
 
-                    {m.excerpts?.length > 0 && (
-                      <details className="chat-sql-details">
-                        <summary>
-                          <ChevronRight size={14} /> View source excerpts ({m.excerpts.length})
-                        </summary>
-                        <div className="chat-excerpt-list">
-                          {m.excerpts.map((ex, ei) => (
-                            <div key={ei} className="chat-excerpt-card">
-                              <div className="chat-excerpt-head">
-                                <strong>{ex.file}</strong>
-                                <span>{ex.page}</span>
-                              </div>
-                              <p>{ex.text}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </details>
-                    )}
-
-                    {m.sql && (
-                      <details className="chat-sql-details">
-                        <summary>
-                          <ChevronRight size={14} /> View read-only SQL
-                        </summary>
-                        <div className="chat-sql-wrap">
-                          <div className="chat-sql-block">{m.sql}</div>
-                          <button
-                            type="button"
-                            className={`chat-sql-copy ${copiedKey === `sql-${idx}` ? 'copied' : ''}`}
-                            onClick={() => handleCopyText(`sql-${idx}`, m.sql)}
-                            aria-label="Copy SQL query"
-                          >
-                            {copiedKey === `sql-${idx}` ? <Check size={12} /> : <Copy size={12} />}
-                            <span>{copiedKey === `sql-${idx}` ? 'Copied SQL' : 'Copy SQL'}</span>
-                          </button>
-                        </div>
-                      </details>
-                    )}
-
                     {m.route === 'ERROR' ? (
                       <div className="chat-msg-actions">
                         <button
@@ -691,56 +623,64 @@ export default function ChatPage() {
                         </button>
                       </div>
                     ) : (
-                      <div className="chat-msg-actions">
+                      <div className="chat-msg-actions chat-msg-actions-minimal">
                         <button
                           type="button"
-                          className={`chat-save-btn ${copiedKey === `ans-${idx}` ? 'copied' : ''}`}
+                          className={`chat-icon-action ${copiedKey === `ans-${idx}` ? 'copied' : ''}`}
                           onClick={() => handleCopyText(`ans-${idx}`, m.text)}
+                          title="Copy response"
+                          aria-label="Copy response"
                         >
-                          {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
-                          <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
+                          {copiedKey === `ans-${idx}` ? <Check size={14} /> : <Copy size={14} />}
                         </button>
-                        {EXPORT_FORMATS.map((fmt) => {
-                          const opKey = `${idx}-${fmt.kind}`
-                          const busy = exportingKey === opKey
-                          return (
-                            <button
-                              key={fmt.kind}
-                              type="button"
-                              className="chat-save-btn"
-                              disabled={Boolean(exportingKey)}
-                              onClick={() => handleExportAnswer(m, idx, fmt.kind)}
-                            >
-                              {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
-                              <span>{busy ? 'Saving...' : fmt.label}</span>
-                            </button>
-                          )
-                        })}
+                        <div className="chat-export-menu-wrap">
+                          <button
+                            type="button"
+                            className="chat-icon-action chat-export-trigger"
+                            disabled={Boolean(exportingKey)}
+                            onClick={() => setOpenExportIdx((cur) => (cur === idx ? -1 : idx))}
+                            title="Save / Download report"
+                            aria-label="Save or download report"
+                          >
+                            <Download size={13} />
+                            <span>{exportingKey.startsWith(`${idx}-`) ? 'Saving...' : 'Save'}</span>
+                            <ChevronDown size={12} />
+                          </button>
+                          {openExportIdx === idx && (
+                            <div className="chat-export-popover" role="menu">
+                              {EXPORT_FORMATS.map((fmt) => (
+                                <button
+                                  key={fmt.kind}
+                                  type="button"
+                                  role="menuitem"
+                                  className="chat-export-item"
+                                  disabled={Boolean(exportingKey)}
+                                  onClick={() => {
+                                    setOpenExportIdx(-1)
+                                    handleExportAnswer(m, idx, fmt.kind)
+                                  }}
+                                >
+                                  {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
+                                  <span>{fmt.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </article>
                 )
               )}
               {isSending && (
-                <article className="chat-msg-a chat-msg-thinking" aria-live="polite">
-                  <div className="chat-msg-head">
-                    <div className="chat-msg-author">
-                      <span className="chat-author-mark">
-                        <Sparkles size={13} />
-                      </span>
-                      <span>QueryBridge</span>
-                    </div>
-                    <div className="chat-msg-meta">
-                      <span className="chat-route-tag">THINKING</span>
-                    </div>
-                  </div>
+                <article className="chat-msg-a" aria-live="polite">
                   <div className="chat-thinking-row">
                     <span className="chat-thinking-dots" aria-hidden="true">
                       <i />
                       <i />
                       <i />
                     </span>
-                    <span>Analyzing connected data and drafting your answer...</span>
+                    <span>Thinking...</span>
                   </div>
                 </article>
               )}
