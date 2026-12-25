@@ -180,7 +180,7 @@
 .chat-msg-text {
   margin: 0;
   font-size: 15px;
-  line-height: 1.65;
+  line-height: 1.68;
   color: var(--qb-ink);
 }
 
@@ -235,12 +235,13 @@
 .chat-formatted-answer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+  line-height: 1.68;
 }
 
 .chat-ans-heading {
-  margin: 4px 0 0;
-  font-size: 14.5px;
+  margin: 6px 0 0;
+  font-size: 15px;
   font-weight: 700;
   color: var(--qb-ink);
   letter-spacing: -0.01em;
@@ -248,13 +249,85 @@
 
 .chat-ans-list {
   margin: 0;
-  padding-left: 20px;
+  padding-left: 22px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 14px;
-  line-height: 1.62;
+  font-size: 14.5px;
+  line-height: 1.68;
   color: var(--qb-ink);
+}
+
+.chat-ans-quote {
+  margin: 2px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--qb-purple);
+  background: #f8f5ff;
+  border-radius: 0 10px 10px 0;
+  color: var(--qb-ink-2);
+  font-size: 14px;
+  line-height: 1.64;
+}
+
+.chat-ans-divider {
+  border: none;
+  border-top: 1px solid #ebe4f8;
+  margin: 4px 0;
+}
+
+.chat-code-card {
+  border: 1px solid #e1d6f8;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fbfaff;
+}
+
+.chat-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: #f2ecfc;
+  border-bottom: 1px solid #e6dcf7;
+}
+
+.chat-code-lang {
+  font-family: var(--qb-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5b21b6;
+}
+
+.chat-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid #dcd0f5;
+  background: #ffffff;
+  color: var(--qb-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-code-copy:hover,
+.chat-code-copy.copied {
+  border-color: var(--qb-emerald-border);
+  color: var(--qb-emerald);
+}
+
+.chat-code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--qb-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #241345;
 }
 
 .chat-ans-list li::marker {

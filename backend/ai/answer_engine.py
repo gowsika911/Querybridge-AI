@@ -46,6 +46,31 @@ def _unmask_pii_if_available(
         return text
 
 
+_STYLE_GUIDE = (
+    "Formatting & Tone Rules:\n"
+    "- Answer directly in the first 1-2 crisp sentences with zero conversational filler.\n"
+    "- Structure multi-part answers cleanly with Markdown headings (###), concise bullet points, "
+    "and **bold** key terms.\n"
+    "- Present structured comparisons or multi-row data as clean Markdown tables.\n"
+    "- Put SQL queries, JSON, or code inside fenced code blocks (e.g. ```sql ... ```)."
+)
+
+
+def _format_history_block(history: list[dict[str, str]] | None) -> str:
+    """Format up to 6 recent Q/A turns concisely for multi-turn conversation continuity."""
+    if not history:
+        return ""
+    lines: list[str] = ["Recent Conversation History:"]
+    for idx, turn in enumerate(history[-6:], start=1):
+        q = str(turn.get("question") or "").strip()[:400]
+        a = str(turn.get("answer") or "").strip()[:700]
+        if q or a:
+            lines.append(f"Turn {idx} User: {q}")
+            if a:
+                lines.append(f"Turn {idx} Assistant: {a}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 def answer_question(
     question: str,
     db_uri: str,
@@ -56,8 +81,9 @@ def answer_question(
     doc_year: int | None = None,
     llm_model: str | None = None,
     session_chunks: list[dict[str, Any]] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Orchestrate SQL, VECTOR and HYBRID question answering."""
+    """Orchestrate SQL, VECTOR, HYBRID, and direct LLM multi-turn question answering."""
 
     target_sql_uri = (live_db_uri or db_uri or "").strip()
     target_doc_uri = (db_uri or "").strip()
@@ -153,27 +179,33 @@ def answer_question(
             "tokens_used": total_tokens,
         }
 
-    # 8. Prepare context and question for the final LLM.
+    # 8. Prepare context, conversation history, and question for the final LLM.
+    history_block = _format_history_block(history)
+    history_prefix = f"{history_block}\n\n" if history_block else ""
+
     if not target_sql_uri and not target_doc_uri and not chunks:
         route = "LLM"
-        llm_input = question
+        llm_input = f"{history_prefix}Question: {question}" if history_prefix else question
         masked_input, pii_map = _mask_pii_if_available(llm_input)
         system_prompt = (
-            "You are QueryBridge AI. No database or documents are connected in this session yet; "
-            "answer the user's question clearly, helpfully, and concisely."
+            "You are QueryBridge AI, an accurate and crisp executive data assistant. "
+            "No database or documents are connected in this session yet; answer clearly using "
+            "any conversation history provided.\n" + _STYLE_GUIDE
         )
     elif not target_sql_uri and not target_doc_uri and chunks:
         route = "VECTOR"
         raw_context = f"Attached Document Chunks: {chunks}"
         llm_input = (
-            f"Context:\n{raw_context}\n\n"
+            f"{history_prefix}Context:\n{raw_context}\n\n"
             f"Question: {question}"
         )
         masked_input, pii_map = _mask_pii_if_available(llm_input)
         system_prompt = (
-            "Answer ONLY from the provided Attached Document Chunks. "
-            "Cite exact sources as [filename p.X]. "
-            "If data is missing, state 'Not found in connected data'."
+            "You are QueryBridge AI. Answer ONLY from the provided Attached Document Chunks "
+            "(and follow-up clarifications anchored to the Recent Conversation History). "
+            "Cite exact sources inline as [filename p.X]. "
+            "If the requested data is missing, state clearly: 'Not found in connected data'.\n"
+            + _STYLE_GUIDE
         )
     else:
         raw_context = (
@@ -182,7 +214,7 @@ def answer_question(
         )
 
         llm_input = (
-            f"Context:\n{raw_context}\n\n"
+            f"{history_prefix}Context:\n{raw_context}\n\n"
             f"Question: {question}"
         )
 
@@ -190,9 +222,11 @@ def answer_question(
         masked_input, pii_map = _mask_pii_if_available(llm_input)
 
         system_prompt = (
-            "Answer ONLY from the provided SQL Rows and Document Chunks. "
-            "Cite exact table names or [filename p.X]. "
-            "If data is missing, state 'Not found in connected data'."
+            "You are QueryBridge AI. Answer ONLY from the provided SQL Rows and Document Chunks "
+            "(plus Recent Conversation History for follow-ups). "
+            "Cite exact table names or inline [filename p.X]. "
+            "If the requested data is missing, state clearly: 'Not found in connected data'.\n"
+            + _STYLE_GUIDE
         )
 
     # 9. Generate the final answer using masked input.

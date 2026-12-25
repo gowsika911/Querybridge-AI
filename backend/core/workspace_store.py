@@ -565,6 +565,47 @@ def append_chat_message(
         )
 
 
+def get_recent_thread_messages(
+    app_db_uri: str,
+    company_id: str,
+    user_id: str,
+    thread_id: str,
+    limit: int = 6,
+) -> list[dict[str, str]]:
+    """Return the last N chronological Q/A turns for multi-turn conversation context."""
+    if not thread_id:
+        return []
+    cid = (company_id or "default").strip() or "default"
+    safe_limit = max(1, min(12, int(limit or 6)))
+    if app_db_uri:
+        with _app_db_conn(app_db_uri, cid) as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT question, answer
+                    FROM qb_chats
+                    WHERE company_id = :cid AND user_id = :uid AND thread_id = :tid
+                    ORDER BY id DESC
+                    LIMIT :lim
+                    """
+                ),
+                {"cid": cid, "uid": user_id, "tid": thread_id, "lim": safe_limit},
+            ).fetchall()
+        ordered = list(reversed(rows))
+        return [{"question": str(r[0] or ""), "answer": str(r[1] or "")} for r in ordered]
+
+    with _MEM_LOCK:
+        matches = [
+            c
+            for c in _MEM_CHATS
+            if c["company_id"] == cid and c["user_id"] == user_id and c["thread_id"] == thread_id
+        ]
+    return [
+        {"question": str(m.get("question") or ""), "answer": str(m.get("answer") or "")}
+        for m in matches[-safe_limit:]
+    ]
+
+
 def mark_user_threads_disconnected(app_db_uri: str, company_id: str, user_id: str) -> None:
     cid = (company_id or "default").strip() or "default"
     if app_db_uri:

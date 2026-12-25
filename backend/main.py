@@ -57,6 +57,7 @@ from backend.core.workspace_store import (
     delete_permanent_user_docs_batch,
     delete_user_artifact,
     get_chat_session,
+    get_recent_thread_messages,
     get_user_artifact,
     list_permanent_user_docs,
     load_user_workspace,
@@ -977,6 +978,35 @@ def chat(
             expected_company_id=user["company_id"] if user else None,
         )
 
+    recent_history = (
+        get_recent_thread_messages(settings.app_db_url, cid, uid, thread_id, limit=6)
+        if user and thread_id
+        else []
+    )
+
+    def _map_llm_http_error(exc: Exception) -> HTTPException:
+        msg = str(exc).lower()
+        if any(tok in msg for tok in ("api_key_invalid", "invalid_api_key", "api key not valid", "401", "403", "unauthorized")):
+            return HTTPException(
+                status_code=401,
+                detail="Invalid or expired AI API key. Please verify your key in Workspace Setup.",
+            )
+        if any(tok in msg for tok in ("429", "resource_exhausted", "rate limit", "quota", "too many requests")):
+            return HTTPException(
+                status_code=429,
+                detail="AI provider rate limit or quota reached. Wait a moment or switch models.",
+            )
+        if any(tok in msg for tok in ("timeout", "timed out", "readtimeout", "connecttimeout")):
+            return HTTPException(
+                status_code=504,
+                detail="The AI provider timed out while generating a response. Please try again.",
+            )
+        _LOGGER.exception("Chat execution failed: %s", exc)
+        return HTTPException(
+            status_code=502,
+            detail="Could not complete the AI request. Please check your connection and try again.",
+        )
+
     result: Optional[dict[str, Any]] = None
     try:
         from backend.ai.answer_engine import answer_question  # type: ignore
@@ -991,9 +1021,16 @@ def chat(
             doc_year=payload.doc_year,
             llm_model=llm_model,
             session_chunks=session_chunks or None,
+            history=recent_history or None,
         )
     except ImportError:
         pass
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise _map_llm_http_error(exc) from exc
 
     if result is None:
         try:

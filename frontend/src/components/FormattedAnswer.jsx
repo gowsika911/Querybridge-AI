@@ -1,14 +1,19 @@
+import { useState } from 'react'
+import { Check, Copy } from 'lucide-react'
+
 /**
- * Safe, zero-dependency React formatter for AI replies.
- * Handles Markdown tables (both multi-line and collapsed single-line), headings,
- * bullets, numbered lists, **bold**, *italic*, `code`, and 【filename p.X】 citation pills.
+ * ChatGPT-grade zero-dependency React Markdown renderer for AI replies.
+ * Handles fenced code blocks (with Copy button), blockquotes, horizontal dividers,
+ * Markdown tables (multi-line or collapsed single-line), headings, bullet/numbered lists,
+ * **bold**, *italic*, `code`, and inline [file p.X] / 【file p.X】 citation pills.
  */
 
 function formatInlineTokens(text, keyPrefix = 't') {
-  // Replace verbose 【file.pdf p.1】 brackets with compact page citation marker tokens,
-  // and avoid awkward space before trailing period/comma.
   const normalized = String(text || '')
     .replace(/\s*【([^【】]+?)\s+p\.(\d+)】\s*([.,;:]?)/gi, (_m, file, page, punct) => {
+      return ` [[CITE:${file.trim()}|p.${page}]]${punct || ''}`
+    })
+    .replace(/\s*\[([^[\]]+?\.[a-z0-9]{2,5})\s+p\.(\d+)\]\s*([.,;:]?)/gi, (_m, file, page, punct) => {
       return ` [[CITE:${file.trim()}|p.${page}]]${punct || ''}`
     })
     .replace(/\s+([.,;:])/g, '$1')
@@ -22,7 +27,7 @@ function formatInlineTokens(text, keyPrefix = 't') {
       const [file, page] = inner.split('|')
       return (
         <span key={`${keyPrefix}-${i}`} className="chat-inline-cite" title={file}>
-          {page || 'src'}
+          {file ? `${file} · ${page || 'src'}` : page || 'src'}
         </span>
       )
     }
@@ -43,16 +48,12 @@ function formatInlineTokens(text, keyPrefix = 't') {
   })
 }
 
-function preprocessMarkdown(rawText) {
+function preprocessMarkdownSegment(rawText) {
   let text = String(rawText || '').trim()
-  // Un-collapse single-line Markdown tables where rows are glued as "| |".
   text = text.replace(/\|\s*\|\s*(?=[-|:\w*])/g, '|\n|')
-  // Separate a heading or text that immediately precedes a table header row.
   text = text.replace(/([^\n|])\s+(\|[^|\n]+\|)/g, '$1\n\n$2')
-  // Expand single-line LLM bullets like "units: - **UNIT I** ... - **UNIT II** ..."
   text = text.replace(/:\s+-\s+/g, ':\n- ')
   text = text.replace(/(?<=\S)\s+-\s+(?=\*\*|[A-Z])/g, '\n- ')
-  // Separate trailing conclusion lines starting with **Therefore / **Summary / Sources
   text = text.replace(
     /\s+(\*\*(?:Therefore|Summary|Conclusion|Note|Answer|Total|Sources)[^*]*\*\*)/gi,
     '\n\n$1'
@@ -79,96 +80,178 @@ function parseTableCells(line) {
     .map((c) => c.trim())
 }
 
-export default function FormattedAnswer({ text }) {
-  const expanded = preprocessMarkdown(text)
-  const lines = expanded.split(/\r?\n/)
+function parseMarkdownBlocks(rawText) {
+  const allLines = String(rawText || '').split(/\r?\n/)
+  const segments = []
+  let textBuf = []
+  let codeLang = ''
+  let codeBuf = null
+
+  for (const ln of allLines) {
+    const fence = ln.trim().match(/^```([A-Za-z0-9_+-]*)\s*$/)
+    if (fence) {
+      if (codeBuf === null) {
+        if (textBuf.length) {
+          segments.push({ kind: 'md', content: textBuf.join('\n') })
+          textBuf = []
+        }
+        codeLang = fence[1] || 'code'
+        codeBuf = []
+      } else {
+        segments.push({ kind: 'code', lang: codeLang, code: codeBuf.join('\n') })
+        codeBuf = null
+        codeLang = ''
+      }
+      continue
+    }
+    if (codeBuf !== null) {
+      codeBuf.push(ln)
+    } else {
+      textBuf.push(ln)
+    }
+  }
+  if (codeBuf !== null) {
+    segments.push({ kind: 'code', lang: codeLang, code: codeBuf.join('\n') })
+  } else if (textBuf.length) {
+    segments.push({ kind: 'md', content: textBuf.join('\n') })
+  }
 
   const blocks = []
-  let currentList = null
-  let currentPara = []
-  let currentTable = []
-
-  const flushPara = () => {
-    if (currentPara.length) {
-      blocks.push({ type: 'p', text: currentPara.join(' ').trim() })
-      currentPara = []
+  for (const seg of segments) {
+    if (seg.kind === 'code') {
+      blocks.push({ type: 'code', lang: seg.lang, code: seg.code })
+      continue
     }
-  }
+    const expanded = preprocessMarkdownSegment(seg.content)
+    const lines = expanded.split(/\r?\n/)
 
-  const flushList = () => {
-    if (currentList && currentList.items.length) {
-      blocks.push(currentList)
-      currentList = null
-    }
-  }
+    let currentList = null
+    let currentPara = []
+    let currentTable = []
+    let currentQuote = []
 
-  const flushTable = () => {
-    if (!currentTable.length) return
-    const nonSep = currentTable.filter((l) => !isSeparatorLine(l))
-    if (nonSep.length >= 2) {
-      const headers = parseTableCells(nonSep[0])
-      const rows = nonSep.slice(1).map((l) => parseTableCells(l))
-      blocks.push({ type: 'table', headers, rows })
-    } else {
-      for (const l of currentTable) {
-        currentPara.push(l)
+    const flushPara = () => {
+      if (currentPara.length) {
+        blocks.push({ type: 'p', text: currentPara.join(' ').trim() })
+        currentPara = []
       }
     }
-    currentTable = []
-  }
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line) {
-      flushTable()
-      flushPara()
-      flushList()
-      continue
+    const flushQuote = () => {
+      if (currentQuote.length) {
+        blocks.push({ type: 'quote', text: currentQuote.join(' ').trim() })
+        currentQuote = []
+      }
     }
 
-    if (isTableRowLine(line)) {
-      flushPara()
-      flushList()
-      currentTable.push(line)
-      continue
+    const flushList = () => {
+      if (currentList && currentList.items.length) {
+        blocks.push(currentList)
+        currentList = null
+      }
+    }
+
+    const flushTable = () => {
+      if (!currentTable.length) return
+      const nonSep = currentTable.filter((l) => !isSeparatorLine(l))
+      if (nonSep.length >= 2) {
+        const headers = parseTableCells(nonSep[0])
+        const rows = nonSep.slice(1).map((l) => parseTableCells(l))
+        blocks.push({ type: 'table', headers, rows })
+      } else {
+        for (const l of currentTable) {
+          currentPara.push(l)
+        }
+      }
+      currentTable = []
+    }
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim()
+      if (!line) {
+        flushTable()
+        flushPara()
+        flushQuote()
+        flushList()
+        continue
+      }
+
+      if (isTableRowLine(line)) {
+        flushPara()
+        flushQuote()
+        flushList()
+        currentTable.push(line)
+        continue
+      }
+
+      flushTable()
+
+      const headingMatch = line.match(/^#{1,4}\s+(.+)$/)
+      const quoteMatch = line.match(/^>\s?(.*)$/)
+      const bulletMatch = line.match(/^[-*•]\s+(.+)$/)
+      const orderedMatch = line.match(/^\d+\.\s+(.+)$/)
+
+      if (headingMatch) {
+        flushPara()
+        flushQuote()
+        flushList()
+        blocks.push({ type: 'h', text: headingMatch[1].trim() })
+      } else if (/^(?:-{3,}|\*{3,})$/.test(line)) {
+        flushPara()
+        flushQuote()
+        flushList()
+        blocks.push({ type: 'hr' })
+      } else if (quoteMatch) {
+        flushPara()
+        flushList()
+        currentQuote.push(quoteMatch[1].trim())
+      } else if (bulletMatch) {
+        flushPara()
+        flushQuote()
+        if (!currentList || currentList.type !== 'ul') {
+          flushList()
+          currentList = { type: 'ul', items: [] }
+        }
+        currentList.items.push(bulletMatch[1])
+      } else if (orderedMatch) {
+        flushPara()
+        flushQuote()
+        if (!currentList || currentList.type !== 'ol') {
+          flushList()
+          currentList = { type: 'ol', items: [] }
+        }
+        currentList.items.push(orderedMatch[1])
+      } else {
+        flushQuote()
+        flushList()
+        currentPara.push(line)
+      }
     }
 
     flushTable()
-
-    const headingMatch = line.match(/^#{1,4}\s+(.+)$/)
-    const bulletMatch = line.match(/^[-*•]\s+(.+)$/)
-    const orderedMatch = line.match(/^\d+\.\s+(.+)$/)
-
-    if (headingMatch) {
-      flushPara()
-      flushList()
-      blocks.push({ type: 'h', text: headingMatch[1].trim() })
-    } else if (/^-{3,}$/.test(line)) {
-      flushPara()
-      flushList()
-    } else if (bulletMatch) {
-      flushPara()
-      if (!currentList || currentList.type !== 'ul') {
-        flushList()
-        currentList = { type: 'ul', items: [] }
-      }
-      currentList.items.push(bulletMatch[1])
-    } else if (orderedMatch) {
-      flushPara()
-      if (!currentList || currentList.type !== 'ol') {
-        flushList()
-        currentList = { type: 'ol', items: [] }
-      }
-      currentList.items.push(orderedMatch[1])
-    } else {
-      flushList()
-      currentPara.push(line)
-    }
+    flushPara()
+    flushQuote()
+    flushList()
   }
 
-  flushTable()
-  flushPara()
-  flushList()
+  return blocks
+}
+
+export default function FormattedAnswer({ text }) {
+  const [copiedCodeIdx, setCopiedCodeIdx] = useState(-1)
+  const blocks = parseMarkdownBlocks(text)
+
+  async function handleCopyCode(idx, code) {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopiedCodeIdx(idx)
+      window.setTimeout(() => {
+        setCopiedCodeIdx((cur) => (cur === idx ? -1 : cur))
+      }, 1500)
+    } catch {
+      // Clipboard unavailable
+    }
+  }
 
   if (!blocks.length) {
     return <p className="chat-msg-text">{text}</p>
@@ -177,11 +260,42 @@ export default function FormattedAnswer({ text }) {
   return (
     <div className="chat-formatted-answer">
       {blocks.map((block, bi) => {
+        if (block.type === 'code') {
+          const isCopied = copiedCodeIdx === bi
+          return (
+            <div key={`b-${bi}`} className="chat-code-card">
+              <div className="chat-code-head">
+                <span className="chat-code-lang">{block.lang || 'code'}</span>
+                <button
+                  type="button"
+                  className={`chat-code-copy ${isCopied ? 'copied' : ''}`}
+                  onClick={() => handleCopyCode(bi, block.code)}
+                >
+                  {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <pre className="chat-code-pre">
+                <code>{block.code}</code>
+              </pre>
+            </div>
+          )
+        }
         if (block.type === 'h') {
           return (
             <h4 key={`b-${bi}`} className="chat-ans-heading">
               {formatInlineTokens(block.text, `h-${bi}`)}
             </h4>
+          )
+        }
+        if (block.type === 'hr') {
+          return <hr key={`b-${bi}`} className="chat-ans-divider" />
+        }
+        if (block.type === 'quote') {
+          return (
+            <blockquote key={`b-${bi}`} className="chat-ans-quote">
+              {formatInlineTokens(block.text, `q-${bi}`)}
+            </blockquote>
           )
         }
         if (block.type === 'table') {

@@ -619,4 +619,91 @@ def test_production_hardening_ssrf_workspace_isolation_r2_and_multisheet_excel()
         assert "Kavya" in q.json()["answer"]
 
 
+def test_multiturn_conversation_context_style_guide_and_llm_error_mapping():
+    from dataclasses import replace
+    from backend.core.config import settings
+    from backend.core.workspace_store import clear_workspace_for_tests
+
+    clear_workspace_for_tests()
+    clear_vault_for_tests()
+
+    with (
+        patch("backend.main.settings", replace(settings, app_db_url="")),
+        patch("backend.core.auth._resolve_auth_db_uri", return_value=None),
+    ):
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "multiturn_user@graphines.io",
+                "password": "StrongPassword!2026",
+                "name": "Multi Turn User",
+            },
+        )
+        assert reg.status_code == 200
+        auth_h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        fake_llm = MagicMock()
+        fake_llm.generate.side_effect = [
+            {"text": "### Summary\n- Point 1: Revenue up 20%\n- Point 2: Costs down 5%", "tokens_used": 25},
+            {"text": "### Point 2 Explained\nCosts dropped due to automation.\n\n```sql\nSELECT 1;\n```", "tokens_used": 30},
+        ]
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=fake_llm):
+            t1 = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={"question": "Summarize Q4 metrics", "llm_provider": "groq", "api_key": "gsk_test"},
+            )
+            assert t1.status_code == 200
+            tid = t1.json()["thread_id"]
+
+            t2 = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={
+                    "question": "Explain point 2",
+                    "thread_id": tid,
+                    "llm_provider": "groq",
+                    "api_key": "gsk_test",
+                },
+            )
+            assert t2.status_code == 200
+            sys_prompt_2 = fake_llm.generate.call_args_list[1].args[0]
+            user_prompt_2 = fake_llm.generate.call_args_list[1].args[1]
+            assert "Formatting & Tone Rules:" in sys_prompt_2
+            assert "Summarize Q4 metrics" in user_prompt_2
+            assert "Costs down 5%" in user_prompt_2
+
+        # Verify actionable LLM HTTP errors
+        bad_key_llm = MagicMock()
+        bad_key_llm.generate.side_effect = RuntimeError("401 INVALID_API_KEY")
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=bad_key_llm):
+            r401 = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={"question": "Hi", "llm_provider": "groq", "api_key": "bad"},
+            )
+            assert r401.status_code == 401
+
+        rate_llm = MagicMock()
+        rate_llm.generate.side_effect = RuntimeError("429 RESOURCE_EXHAUSTED")
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=rate_llm):
+            r429 = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={"question": "Hi", "llm_provider": "groq", "api_key": "gsk_test"},
+            )
+            assert r429.status_code == 429
+
+        timeout_llm = MagicMock()
+        timeout_llm.generate.side_effect = TimeoutError("ReadTimeout while contacting provider")
+        with patch("backend.ai.answer_engine.build_llm_client", return_value=timeout_llm):
+            r504 = client.post(
+                "/api/chat",
+                headers=auth_h,
+                json={"question": "Hi", "llm_provider": "groq", "api_key": "gsk_test"},
+            )
+            assert r504.status_code == 504
+
+
+
 

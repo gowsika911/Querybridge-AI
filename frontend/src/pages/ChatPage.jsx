@@ -53,6 +53,7 @@ function buildMarkdownTableFromMsg(msg) {
 export default function ChatPage() {
   const navigate = useNavigate()
   const fileInputRef = useRef(null)
+  const feedEndRef = useRef(null)
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
 
@@ -103,6 +104,10 @@ export default function ChatPage() {
       }
     }
   }, [])
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages.length, isSending])
 
   async function handleCopyText(key, text) {
     try {
@@ -726,6 +731,7 @@ export default function ChatPage() {
                   </div>
                 </article>
               )}
+              <div ref={feedEndRef} aria-hidden="true" />
             </div>
           </div>
 
