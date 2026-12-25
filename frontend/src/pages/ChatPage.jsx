@@ -679,32 +679,45 @@ export default function ChatPage() {
                       </details>
                     )}
 
-                    <div className="chat-msg-actions">
-                      <button
-                        type="button"
-                        className={`chat-save-btn ${copiedKey === `ans-${idx}` ? 'copied' : ''}`}
-                        onClick={() => handleCopyText(`ans-${idx}`, m.text)}
-                      >
-                        {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
-                        <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
-                      </button>
-                      {EXPORT_FORMATS.map((fmt) => {
-                        const opKey = `${idx}-${fmt.kind}`
-                        const busy = exportingKey === opKey
-                        return (
-                          <button
-                            key={fmt.kind}
-                            type="button"
-                            className="chat-save-btn"
-                            disabled={Boolean(exportingKey)}
-                            onClick={() => handleExportAnswer(m, idx, fmt.kind)}
-                          >
-                            {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
-                            <span>{busy ? 'Saving...' : fmt.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
+                    {m.route === 'ERROR' ? (
+                      <div className="chat-msg-actions">
+                        <button
+                          type="button"
+                          className="chat-save-btn"
+                          onClick={() => navigate('/setup')}
+                        >
+                          <Sparkles size={13} />
+                          <span>Open Workspace Setup</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="chat-msg-actions">
+                        <button
+                          type="button"
+                          className={`chat-save-btn ${copiedKey === `ans-${idx}` ? 'copied' : ''}`}
+                          onClick={() => handleCopyText(`ans-${idx}`, m.text)}
+                        >
+                          {copiedKey === `ans-${idx}` ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedKey === `ans-${idx}` ? 'Copied' : 'Copy Answer'}</span>
+                        </button>
+                        {EXPORT_FORMATS.map((fmt) => {
+                          const opKey = `${idx}-${fmt.kind}`
+                          const busy = exportingKey === opKey
+                          return (
+                            <button
+                              key={fmt.kind}
+                              type="button"
+                              className="chat-save-btn"
+                              disabled={Boolean(exportingKey)}
+                              onClick={() => handleExportAnswer(m, idx, fmt.kind)}
+                            >
+                              {fmt.icon === 'xlsx' ? <FileSpreadsheet size={13} /> : <FileText size={13} />}
+                              <span>{busy ? 'Saving...' : fmt.label}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </article>
                 )
               )}

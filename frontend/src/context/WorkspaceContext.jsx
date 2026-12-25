@@ -110,10 +110,22 @@ export function WorkspaceProvider({ children }) {
       return 'gemini'
     }
   })
-  const [llmModel, setLlmModel] = useState(() => initialMeta.llmModel || '')
   const [availableModels, setAvailableModels] = useState(() =>
-    Array.isArray(initialMeta.availableModels) ? initialMeta.availableModels : []
+    Array.isArray(initialMeta.availableModels)
+      ? initialMeta.availableModels.filter((m) => m?.status !== 'busy')
+      : []
   )
+  const [llmModel, setLlmModel] = useState(() => {
+    const cleanModels = Array.isArray(initialMeta.availableModels)
+      ? initialMeta.availableModels.filter((m) => m?.status !== 'busy')
+      : []
+    const cur = initialMeta.llmModel || ''
+    if (!cur) return cleanModels[0]?.id || ''
+    if (cleanModels.length > 0 && !cleanModels.some((m) => m.id === cur)) {
+      return cleanModels[0].id
+    }
+    return cur
+  })
   const [apiKey, setApiKey] = useState(() => {
     try {
       return localStorage.getItem('qb_saved_api_key') || ''
@@ -411,23 +423,98 @@ export function WorkspaceProvider({ children }) {
     const controller = new AbortController()
     chatAbortRef.current = controller
     setIsSending(true)
-    let reply
-    try {
-      const headers = sessionToken ? { 'X-Session-Token': sessionToken } : undefined
-      const res = await api.post(
+
+    const postChatWithToken = async (activeTok) => {
+      const headers = activeTok ? { 'X-Session-Token': activeTok } : undefined
+      return api.post(
         '/api/chat',
         {
           question: question.trim(),
           thread_id: targetId,
-          db_uri: sessionToken ? null : dbUri || null,
-          live_db_uri: sessionToken ? null : liveDbUri || null,
+          db_uri: activeTok ? null : dbUri || null,
+          live_db_uri: activeTok ? null : liveDbUri || null,
           llm_provider: provider,
           llm_model: llmModel || null,
-          api_key: sessionToken ? null : apiKey || null,
+          api_key: activeTok ? null : apiKey || null,
           attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
         },
         { headers, signal: controller.signal }
       )
+    }
+
+    const clearStaleSession = () => {
+      setSessionToken('')
+      setConnected(false)
+      setLockedThread(true)
+      try {
+        sessionStorage.removeItem('qb_session_meta')
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const tryAutoReconnect = async () => {
+      const activeKey = (apiKey || '').trim()
+      if (!activeKey && !dbUri && !liveDbUri) return ''
+      try {
+        const connRes = await api.post(
+          '/api/connect-supabase',
+          {
+            db_uri: dbUri || null,
+            live_db_uri: liveDbUri || null,
+            llm_provider: provider,
+            llm_model: llmModel || null,
+            api_key: activeKey || null,
+          },
+          { signal: controller.signal }
+        )
+        const freshTok = connRes.data?.session_token || ''
+        if (freshTok) {
+          setSessionToken(freshTok)
+          setConnected(true)
+          setLockedThread(false)
+          try {
+            sessionStorage.setItem(
+              'qb_session_meta',
+              JSON.stringify({
+                sessionToken: freshTok,
+                provider,
+                llmModel,
+                availableModels,
+                connected: true,
+              })
+            )
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return freshTok
+      } catch {
+        return ''
+      }
+    }
+
+    let reply
+    try {
+      let res
+      try {
+        res = await postChatWithToken(sessionToken)
+      } catch (firstErr) {
+        const st = firstErr?.response?.status
+        const detail = String(firstErr?.response?.data?.detail?.message || firstErr?.response?.data?.detail || '').toLowerCase()
+        if ((st === 403 || st === 401 || st === 409) && (detail.includes('session expired') || detail.includes('invalid') || detail.includes('connect your database'))) {
+          const freshTok = await tryAutoReconnect()
+          if (freshTok) {
+            res = await postChatWithToken(freshTok)
+          } else {
+            clearStaleSession()
+            throw firstErr
+          }
+        } else {
+          throw firstErr
+        }
+      }
+
       if (res.data?.answer) {
         const backendTid = res.data.thread_id
         if (backendTid && backendTid !== targetId) {
@@ -469,11 +556,17 @@ export function WorkspaceProvider({ children }) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
         return
       }
+      const st = err?.response?.status
+      const rawMsg = formatApiError(err, 'Failed to query backend chat endpoint.')
+      const friendly =
+        st === 403 && rawMsg.toLowerCase().includes('session')
+          ? 'Your workspace session expired (e.g. after a server update). Please click Open Workspace Setup below to reconnect.'
+          : rawMsg
       reply = {
         role: 'a',
         route: 'ERROR',
         cite: err?.response ? `HTTP ${err.response.status}` : 'Network Error',
-        text: formatApiError(err, 'Failed to query backend chat endpoint.'),
+        text: friendly,
       }
     } finally {
       if (chatAbortRef.current === controller) {
