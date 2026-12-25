@@ -16,9 +16,11 @@ import {
   MicOff,
   Paperclip,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react'
@@ -96,6 +98,7 @@ export default function ChatPage() {
   const [dragOver, setDragOver] = useState(false)
   const [modalDragOver, setModalDragOver] = useState(false)
   const [isListening, setIsListening] = useState(false)
+  const [outputFormat, setOutputFormat] = useState('auto')
 
   useEffect(() => {
     return () => {
@@ -169,7 +172,37 @@ export default function ChatPage() {
     const q = input.trim()
     setInput('')
     setUploadedModalOpen(false)
-    await sendQuestion(q)
+    await sendQuestion(q, outputFormat)
+  }
+
+  async function handleRegenerate(ansIdx) {
+    if (isLocked || isSending) return
+    let prevQuestion = ''
+    for (let i = ansIdx - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'u' && messages[i]?.text) {
+        prevQuestion = messages[i].text
+        break
+      }
+    }
+    if (!prevQuestion) return
+    await sendQuestion(prevQuestion, outputFormat)
+  }
+
+  function downloadCsvRows(columns, rows, filenamePrefix = 'querybridge_sql') {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const csvText = [
+      columns.map(esc).join(','),
+      ...rows.map((r) => r.map(esc).join(',')),
+    ].join('\n')
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${filenamePrefix}_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
   }
 
   function handleSubmit(e) {
@@ -471,6 +504,23 @@ export default function ChatPage() {
               {isListening ? <MicOff size={14} /> : <Mic size={14} />}
               <span>{isListening ? 'Stop' : 'Voice'}</span>
             </button>
+            <label className="chat-format-wrap" title="Choose preferred response format">
+              <Table2 size={13} aria-hidden="true" />
+              <select
+                className="chat-format-select"
+                aria-label="Response format"
+                value={outputFormat}
+                onChange={(e) => setOutputFormat(e.target.value)}
+                disabled={isLocked}
+              >
+                <option value="auto">Format: Auto</option>
+                <option value="table">Format: Table</option>
+                <option value="bullets">Format: Bullets</option>
+                <option value="summary">Format: Summary</option>
+                <option value="detailed">Format: Detailed</option>
+                <option value="json">Format: JSON</option>
+              </select>
+            </label>
           </div>
 
           <div className="chat-toolbar-right">
@@ -589,25 +639,55 @@ export default function ChatPage() {
                     <FormattedAnswer text={m.text} />
 
                     {m.rows && (
-                      <div className="chat-table-wrap">
-                        <table className="chat-mini-table">
-                          <thead>
-                            <tr>
-                              {(m.columns || []).map((col) => (
-                                <th key={col}>{col}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {m.rows.map((row, ri) => (
-                              <tr key={ri}>
-                                {row.map((cell, ci) => (
-                                  <td key={ci}>{cell}</td>
+                      <div className="chat-table-card">
+                        <div className="chat-table-head">
+                          <span className="chat-table-meta">
+                            <Table2 size={13} aria-hidden="true" />
+                            <span>
+                              Result Table · {m.rows.length} {m.rows.length === 1 ? 'row' : 'rows'}
+                            </span>
+                          </span>
+                          <div className="chat-card-tools">
+                            <button
+                              type="button"
+                              className={`chat-code-copy ${copiedKey === `sql-tbl-${idx}` ? 'copied' : ''}`}
+                              aria-label="Copy SQL result table"
+                              onClick={() => handleCopyText(`sql-tbl-${idx}`, buildMarkdownTableFromMsg(m))}
+                            >
+                              {copiedKey === `sql-tbl-${idx}` ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                              <span>{copiedKey === `sql-tbl-${idx}` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="chat-code-copy"
+                              aria-label="Download SQL result table as CSV"
+                              onClick={() => downloadCsvRows(m.columns || [], m.rows)}
+                            >
+                              <Download size={12} aria-hidden="true" />
+                              <span>CSV</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className="chat-table-wrap">
+                          <table className="chat-mini-table">
+                            <thead>
+                              <tr>
+                                {(m.columns || []).map((col) => (
+                                  <th key={col}>{col}</th>
                                 ))}
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {m.rows.map((row, ri) => (
+                                <tr key={ri}>
+                                  {row.map((cell, ci) => (
+                                    <td key={ci}>{cell}</td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     )}
 
@@ -667,6 +747,16 @@ export default function ChatPage() {
                             </div>
                           )}
                         </div>
+                        <button
+                          type="button"
+                          className="chat-icon-action"
+                          disabled={isSending}
+                          onClick={() => handleRegenerate(idx)}
+                          title="Regenerate response"
+                          aria-label="Regenerate response"
+                        >
+                          <RotateCcw size={13} aria-hidden="true" />
+                        </button>
                       </div>
                     ) : null}
                   </article>

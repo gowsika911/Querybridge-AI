@@ -394,7 +394,7 @@ export function WorkspaceProvider({ children }) {
     setLockedThread(!connected)
   }
 
-  async function sendQuestion(question) {
+  async function sendQuestion(question, outputFormat = null) {
     if (isSending) return
     if (!question.trim() || !connected || (!dbUri && !sessionToken && !apiKey)) {
       setLockedThread(true)
@@ -433,6 +433,7 @@ export function WorkspaceProvider({ children }) {
       llm_model: llmModel || null,
       api_key: activeTok ? null : apiKey || null,
       attached_filenames: attachedFiles.length ? attachedFiles.map((f) => f.name) : null,
+      output_format: outputFormat && outputFormat !== 'auto' ? outputFormat : null,
     })
 
     const postChatWithToken = async (activeTok) => {

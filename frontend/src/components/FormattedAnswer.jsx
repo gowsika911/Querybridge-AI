@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Download, Table2 } from 'lucide-react'
 
 /**
  * ChatGPT-grade zero-dependency React Markdown renderer for AI replies.
@@ -264,16 +264,57 @@ function parseMarkdownBlocks(rawText) {
   return blocks
 }
 
+const CODE_EXT_MAP = {
+  sql: 'sql',
+  json: 'json',
+  python: 'py',
+  py: 'py',
+  javascript: 'js',
+  js: 'js',
+  typescript: 'ts',
+  ts: 'ts',
+  csv: 'csv',
+  html: 'html',
+  css: 'css',
+  bash: 'sh',
+  sh: 'sh',
+}
+
+function triggerTextDownload(filename, content, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+function tableToCsv(headers, rows) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const head = headers.map(esc).join(',')
+  const body = rows.map((r) => headers.map((_, ci) => esc(r[ci] ?? '')).join(','))
+  return [head, ...body].join('\n')
+}
+
+function tableToTsv(headers, rows) {
+  const clean = (v) => String(v ?? '').replace(/\t|\r?\n/g, ' ').trim()
+  return [headers.map(clean).join('\t'), ...rows.map((r) => headers.map((_, ci) => clean(r[ci] ?? '')).join('\t'))].join('\n')
+}
+
 export default function FormattedAnswer({ text }) {
-  const [copiedCodeIdx, setCopiedCodeIdx] = useState(-1)
+  const [copiedKey, setCopiedKey] = useState('')
   const blocks = parseMarkdownBlocks(text)
 
-  async function handleCopyCode(idx, code) {
+  async function handleCopyBlock(key, content) {
+    if (!content) return
     try {
-      await navigator.clipboard.writeText(code)
-      setCopiedCodeIdx(idx)
+      await navigator.clipboard.writeText(content)
+      setCopiedKey(key)
       window.setTimeout(() => {
-        setCopiedCodeIdx((cur) => (cur === idx ? -1 : cur))
+        setCopiedKey((cur) => (cur === key ? '' : cur))
       }, 1500)
     } catch {
       // Clipboard unavailable
@@ -288,19 +329,38 @@ export default function FormattedAnswer({ text }) {
     <div className="chat-formatted-answer">
       {blocks.map((block, bi) => {
         if (block.type === 'code') {
-          const isCopied = copiedCodeIdx === bi
+          const codeKey = `code-${bi}`
+          const isCopied = copiedKey === codeKey
+          const langClean = (block.lang || 'code').toLowerCase()
+          const ext = CODE_EXT_MAP[langClean] || 'txt'
           return (
             <div key={`b-${bi}`} className="chat-code-card">
               <div className="chat-code-head">
                 <span className="chat-code-lang">{block.lang || 'code'}</span>
-                <button
-                  type="button"
-                  className={`chat-code-copy ${isCopied ? 'copied' : ''}`}
-                  onClick={() => handleCopyCode(bi, block.code)}
-                >
-                  {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{isCopied ? 'Copied' : 'Copy'}</span>
-                </button>
+                <div className="chat-card-tools">
+                  <button
+                    type="button"
+                    className={`chat-code-copy ${isCopied ? 'copied' : ''}`}
+                    aria-label={`Copy ${block.lang || 'code'} block`}
+                    onClick={() => handleCopyBlock(codeKey, block.code)}
+                  >
+                    {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="chat-code-copy"
+                    aria-label={`Download ${block.lang || 'code'} file`}
+                    title={`Download .${ext}`}
+                    onClick={() => triggerTextDownload(`querybridge_snippet_${bi + 1}.${ext}`, block.code)}
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    <span>.{ext}</span>
+                  </button>
+                  <span className="sr-only" role="status">
+                    {isCopied ? 'Copied' : ''}
+                  </span>
+                </div>
               </div>
               <pre className="chat-code-pre">
                 <code>{block.code}</code>
@@ -326,28 +386,71 @@ export default function FormattedAnswer({ text }) {
           )
         }
         if (block.type === 'table') {
+          const tblKey = `tbl-${bi}`
+          const isCopied = copiedKey === tblKey
           return (
-            <div key={`b-${bi}`} className="chat-table-wrap">
-              <table className="chat-mini-table">
-                <thead>
-                  <tr>
-                    {block.headers.map((h, hi) => (
-                      <th key={`th-${bi}-${hi}`}>{formatInlineTokens(h, `th-${bi}-${hi}`)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, ri) => (
-                    <tr key={`tr-${bi}-${ri}`}>
-                      {block.headers.map((_h, ci) => (
-                        <td key={`td-${bi}-${ri}-${ci}`}>
-                          {formatInlineTokens(row[ci] || '', `td-${bi}-${ri}-${ci}`)}
-                        </td>
+            <div key={`b-${bi}`} className="chat-table-card">
+              <div className="chat-table-head">
+                <span className="chat-table-meta">
+                  <Table2 size={13} aria-hidden="true" />
+                  <span>
+                    Table · {block.rows.length} {block.rows.length === 1 ? 'row' : 'rows'}
+                  </span>
+                </span>
+                <div className="chat-card-tools">
+                  <button
+                    type="button"
+                    className={`chat-code-copy ${isCopied ? 'copied' : ''}`}
+                    aria-label="Copy table for Excel or Sheets"
+                    title="Copy table (TSV for Excel / Sheets)"
+                    onClick={() => handleCopyBlock(tblKey, tableToTsv(block.headers, block.rows))}
+                  >
+                    {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="chat-code-copy"
+                    aria-label="Download table as CSV"
+                    title="Download CSV"
+                    onClick={() =>
+                      triggerTextDownload(
+                        `querybridge_table_${bi + 1}.csv`,
+                        tableToCsv(block.headers, block.rows),
+                        'text/csv;charset=utf-8'
+                      )
+                    }
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    <span>CSV</span>
+                  </button>
+                  <span className="sr-only" role="status">
+                    {isCopied ? 'Copied' : ''}
+                  </span>
+                </div>
+              </div>
+              <div className="chat-table-wrap">
+                <table className="chat-mini-table">
+                  <thead>
+                    <tr>
+                      {block.headers.map((h, hi) => (
+                        <th key={`th-${bi}-${hi}`}>{formatInlineTokens(h, `th-${bi}-${hi}`)}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={`tr-${bi}-${ri}`}>
+                        {block.headers.map((_h, ci) => (
+                          <td key={`td-${bi}-${ri}-${ci}`}>
+                            {formatInlineTokens(row[ci] || '', `td-${bi}-${ri}-${ci}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )
         }

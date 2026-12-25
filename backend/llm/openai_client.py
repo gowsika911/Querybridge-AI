@@ -98,25 +98,63 @@ class OpenAICompatibleClient(BaseLLMClient):
         max_tokens: int = 4096,
     ) -> Iterator[dict[str, Any]]:
         """Yield incremental OpenAI/Groq text deltas + trailing token usage."""
-        stream = self._client.chat.completions.create(
-            model=self._model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stream=True,
-            stream_options={"include_usage": True},
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
-        for chunk in stream:
-            usage = getattr(chunk, "usage", None)
-            if usage and getattr(usage, "total_tokens", None):
-                yield {"tokens_used": int(usage.total_tokens or 0)}
-            if chunk.choices:
-                delta = getattr(chunk.choices[0].delta, "content", None) or ""
-                if delta:
-                    yield {"text": delta}
+        fallback_models = [self._model]
+        if "groq.com" in str(getattr(self._client, "base_url", "")):
+            for m in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+                if m not in fallback_models:
+                    fallback_models.append(m)
+
+        last_exc: Exception | None = None
+        for model_name in fallback_models:
+            emitted_any = False
+            try:
+                try:
+                    stream = self._client.chat.completions.create(
+                        model=model_name,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        stream=True,
+                        stream_options={"include_usage": True},
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                    )
+                except Exception as opt_exc:
+                    if "stream_options" in str(opt_exc).lower():
+                        stream = self._client.chat.completions.create(
+                            model=model_name,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            stream=True,
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        )
+                    else:
+                        raise
+
+                self._model = model_name
+                for chunk in stream:
+                    usage = getattr(chunk, "usage", None)
+                    if usage and getattr(usage, "total_tokens", None):
+                        yield {"tokens_used": int(usage.total_tokens or 0)}
+                    if chunk.choices:
+                        delta = getattr(chunk.choices[0].delta, "content", None) or ""
+                        if delta:
+                            emitted_any = True
+                            yield {"text": delta}
+                return
+            except Exception as exc:
+                last_exc = exc
+                low = str(exc).lower()
+                if not emitted_any and ("404" in low or "does not exist" in low or "not_found" in low):
+                    continue
+                raise
+
+        if last_exc is not None:
+            raise last_exc
 
 
 def _probe_gemini_model(client: genai.Client, model_id: str) -> tuple[str, str]:

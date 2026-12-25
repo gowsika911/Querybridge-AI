@@ -122,6 +122,10 @@ class ChatRequest(BaseModel):
         default=None,
         description="Optional list of attached document filenames to prioritize in retrieval",
     )
+    output_format: Optional[str] = Field(
+        default=None,
+        description="Optional preferred response format: auto | table | bullets | summary | detailed | json",
+    )
 
 
 class SaveArtifactRequest(BaseModel):
@@ -1238,6 +1242,7 @@ def chat(
             llm_model=ctx["llm_model"],
             session_chunks=ctx["session_chunks"] or None,
             history=ctx["recent_history"] or None,
+            output_format=payload.output_format,
         )
     except ImportError:
         pass

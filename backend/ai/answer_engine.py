@@ -67,6 +67,15 @@ _STYLE_GUIDE = (
 )
 
 
+_OUTPUT_FORMAT_RULES = {
+    "table": "\nOUTPUT FORMAT REQUIREMENT: Present the extracted information strictly in a cleanly aligned Markdown table (`| Col | ... |`) with clear column headers, preceded at most by one short title line.",
+    "bullets": "\nOUTPUT FORMAT REQUIREMENT: Present the answer using clean section headings (`###`) and well-organized nested Markdown bullet points (`-` / `  -`) with **bold** labels.",
+    "summary": "\nOUTPUT FORMAT REQUIREMENT: Present a concise, high-impact Executive Summary with a 2-sentence overview followed by 4-6 crisp takeaway bullets highlighting key figures and insights.",
+    "detailed": "\nOUTPUT FORMAT REQUIREMENT: Provide an exhaustive, deeply detailed breakdown with clear sections, exact numbers, tables, patterns, and observations.",
+    "json": "\nOUTPUT FORMAT REQUIREMENT: Return the extracted/structured result strictly inside a single valid fenced ```json code block matching the schema of the data.",
+}
+
+
 def _format_history_block(history: list[dict[str, Any]] | None) -> str:
     """Format up to 6 recent Q/A turns for multi-turn conversation continuity."""
     if not history:
@@ -123,6 +132,7 @@ def _prepare_answer_execution(
     llm_model: str | None = None,
     session_chunks: list[dict[str, Any]] | None = None,
     history: list[dict[str, Any]] | None = None,
+    output_format: str | None = None,
 ) -> dict[str, Any]:
     """Run schema discovery, SQL/RAG retrieval, and prompt construction once for sync & stream routes."""
     target_sql_uri = (live_db_uri or db_uri or "").strip()
@@ -208,6 +218,8 @@ def _prepare_answer_execution(
     history_prefix = f"{history_block}\n\n" if history_block else ""
     chunks_context = _format_chunks_context(chunks)
 
+    fmt_rule = _OUTPUT_FORMAT_RULES.get((output_format or "").strip().lower(), "")
+
     if not target_sql_uri and not target_doc_uri and not chunks:
         route = "LLM"
         llm_input = f"{history_prefix}Question: {question}" if history_prefix else question
@@ -215,7 +227,7 @@ def _prepare_answer_execution(
         system_prompt = (
             "You are QueryBridge AI, an accurate and thorough executive data assistant. "
             "No database or documents are connected in this session yet; answer clearly using "
-            "any conversation history provided.\n" + _STYLE_GUIDE
+            "any conversation history provided.\n" + _STYLE_GUIDE + fmt_rule
         )
     elif not target_sql_uri and not target_doc_uri and chunks:
         route = "VECTOR"
@@ -227,7 +239,7 @@ def _prepare_answer_execution(
         system_prompt = (
             "You are QueryBridge AI. Answer strictly from the provided Attached Document Context "
             "and Statistical Profiles (plus Recent Conversation History for follow-ups).\n"
-            + _STYLE_GUIDE
+            + _STYLE_GUIDE + fmt_rule
         )
     else:
         sql_context = _format_sql_rows_context(rows)
@@ -240,7 +252,7 @@ def _prepare_answer_execution(
         system_prompt = (
             "You are QueryBridge AI. Answer strictly from the provided Database Query Results "
             "and Document Context (plus Recent Conversation History for follow-ups).\n"
-            + _STYLE_GUIDE
+            + _STYLE_GUIDE + fmt_rule
         )
 
     return {
@@ -268,6 +280,7 @@ def answer_question(
     llm_model: str | None = None,
     session_chunks: list[dict[str, Any]] | None = None,
     history: list[dict[str, Any]] | None = None,
+    output_format: str | None = None,
 ) -> dict[str, Any]:
     """Orchestrate SQL, VECTOR, HYBRID, and direct LLM multi-turn question answering."""
     prep = _prepare_answer_execution(
@@ -281,6 +294,7 @@ def answer_question(
         llm_model=llm_model,
         session_chunks=session_chunks,
         history=history,
+        output_format=output_format,
     )
 
     llm = prep["llm"]
@@ -321,6 +335,7 @@ def stream_answer_question(
     llm_model: str | None = None,
     session_chunks: list[dict[str, Any]] | None = None,
     history: list[dict[str, Any]] | None = None,
+    output_format: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield streaming meta, token deltas (with buffered PII unmasking), and final metadata."""
     prep = _prepare_answer_execution(
@@ -334,6 +349,7 @@ def stream_answer_question(
         llm_model=llm_model,
         session_chunks=session_chunks,
         history=history,
+        output_format=output_format,
     )
 
     yield {
